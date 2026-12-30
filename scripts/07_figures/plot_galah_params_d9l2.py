@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """GALAH DR4 external validation figure: four-parameter comparison.
 
-Style follows LGADNET_ROOT/plot_style.py (Times New Roman, aligned with
+Style follows scripts/helpers/plot_style.py (Times New Roman, aligned with
 pipelines4).  Only the published four-parameter panel figure is produced.
 """
 import os
@@ -19,7 +19,8 @@ LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
 SEARCH_ROOT = Path(
     os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
 )
-sys.path.insert(0, str(LGADNET_ROOT))
+HELPERS = Path(__file__).resolve().parents[1] / "helpers"
+sys.path.insert(0, str(HELPERS))
 from plot_style import apply_style, diagonal_panel, density_colorbar  # noqa: E402
 
 PAPER = Path(os.environ.get("LGADNET_FIGURE_DIR", SEARCH_ROOT / "figures"))
@@ -27,9 +28,9 @@ PAPER.mkdir(parents=True, exist_ok=True)
 apply_style()
 
 m = pd.read_csv(LGADNET_ROOT / "galah_validation/matched_uid_3arcsec_D9L2.csv.gz")
-print(f"匹配样本 {len(m):,}")
+print(f"Matched samples: {len(m):,}")
 
-# 面板顺序与图 3（测试集）、图 7（Liu 对比）一致：log g, Teff, [C/Fe], [Fe/H]
+# Panel order follows Fig. 3 (test set) and Fig. 7 (Liu comparison): log g, Teff, [C/Fe], [Fe/H]
 specs = [("galah_logg", "lamost_logg", r"GALAH $\log g$ (dex)", r"Predicted $\log g$ (dex)"),
          ("galah_teff", "lamost_teff", r"GALAH $T_{\rm eff}$ (K)", r"Predicted $T_{\rm eff}$ (K)"),
          ("galah_c_fe", "lamost_c_fe", "GALAH [C/Fe] (dex)", "Predicted [C/Fe] (dex)"),

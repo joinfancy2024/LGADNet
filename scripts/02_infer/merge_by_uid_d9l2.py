@@ -3,7 +3,7 @@
 """Deduplicate new D9_L2 DR12 predictions by LAMOST uid (paper caliber).
 
 Reuses the existing S/N^2 weighted merge implementation in
-pipeline/merge_by_uid.py.  obsid -> uid mapping is read through the
+helpers/merge_by_uid.py.  obsid -> uid mapping is read through the
 search_A_D9L2 shortcut to catalog_clean/merged_uid/epochs_uid.csv.gz.
 """
 from __future__ import annotations
@@ -20,6 +20,7 @@ LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
 SEARCH_ROOT = Path(
     os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
 )
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
 SRC = SEARCH_ROOT / "merged/A_D9L2_dr12_predictions.csv.gz"
 MAP = SEARCH_ROOT / "merged_uid/epochs_uid_source.csv.gz"
 OUT = SEARCH_ROOT / "merged_uid"
@@ -36,7 +37,7 @@ def main() -> None:
         raise SystemExit("output already exists; refusing to overwrite")
 
     spec = importlib.util.spec_from_file_location(
-        "merge_uid", LGADNET_ROOT / "pipeline/merge_by_uid.py"
+        "merge_uid", SCRIPTS_ROOT / "helpers/merge_by_uid.py"
     )
     mu = importlib.util.module_from_spec(spec)
     sys.modules["merge_uid"] = mu

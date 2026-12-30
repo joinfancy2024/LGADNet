@@ -8,6 +8,22 @@ source catalog, and producing the evaluation tables and paper figures.
 The D9_L2 input is a rest-frame spectrum on a 1 A grid from 3900 to 8800 A
 (4901 pixels), normalized by the L2 norm scaled to RMS = 1.
 
+## Dataset download
+
+The dataset archive is available on Baidu Netdisk:
+
+- Link: https://pan.baidu.com/s/1pZOgp-gbRWfYa0OTx78b9w?pwd=acjb
+- Extraction code: acjb
+
+The archive contains `train_x.npy`, `train_y.csv`, `val_x.npy`, `val_y.csv`,
+`test_x.npy`, `test_y.csv`, `README.md`, and `model_weights/model_1.pth` to
+`model_weights/model_3.pth`.
+
+The public archive uses these short file names. The workflow scripts use the
+internal names `new_dataset_{train,val,test}_{x.npy,y.csv}` inside
+`search_A_D9L2/dataset/ds_D9_L2/`; rename the downloaded files accordingly
+when placing them into the working data root.
+
 ## 1. Configure the data root
 
 The scripts use environment variables for all data locations. Set them once
@@ -25,7 +41,7 @@ export LGADNET_ROOT="/path/to/lgadnet_data"
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `LGADNET_ROOT` | Data root containing `ds/`, `pipeline/`, `globalnorm_exp/`, `labels/`, `plot_style.py`, and `search_A_D9L2/` | `/path/to/lgadnet_data` |
+| `LGADNET_ROOT` | Data root containing `ds/`, `globalnorm_exp/`, `labels/`, and `search_A_D9L2/` | `/path/to/lgadnet_data` |
 | `LGADNET_SEARCH_ROOT` | Output/working root for the D9_L2 search | `$LGADNET_ROOT/search_A_D9L2` |
 | `LGADNET_SPLIT_DIR` | Sharded DR12 FITS spectra | `$LGADNET_ROOT/dr12_fits/split_all` |
 | `LGADNET_MANIFEST_DIR` | Shard manifest directory | `$LGADNET_ROOT/manifests` |
@@ -45,8 +61,6 @@ $LGADNET_ROOT/
 ├── globalnorm_exp/                         # trained checkpoints and evaluation outputs
 ├── galah_validation/                       # GALAH DR4 comparison sample
 ├── manifests/                              # shard manifests for streaming inference
-├── pipeline/                               # helper modules (see note below)
-├── plot_style.py                           # shared figure style helper
 ├── dr12_fits/split_all/                    # sharded DR12 FITS spectra
 └── search_A_D9L2/
     ├── dataset/ds_D9_L2/                   # generated D9_L2 arrays and labels
@@ -61,14 +75,12 @@ $LGADNET_ROOT/
     └── egp/                                # EGP table
 ```
 
-External helper modules: a few scripts import modules that are not part of the
-25 workflow scripts in this repository and must be supplied under
-`LGADNET_ROOT`:
+Shared helper modules are part of this repository under `scripts/helpers/`:
 
-- `pipeline/01_predict_lgadnet_dr12.py` (used by `stream_parts_d9l2.py`)
-- `pipeline/merge_by_uid.py` (used by `merge_by_uid_d9l2.py`)
-- `pipeline/build_split_v2.py` (used by `fig01_bins_plane_before_after.py`)
-- `plot_style.py` (used by `fig03_prediction_comparison_test.py` and `plot_galah_params_d9l2.py`)
+- `scripts/helpers/dr12_predict_meta.py` — metadata fields and CEMP classification used by `stream_parts_d9l2.py`
+- `scripts/helpers/merge_by_uid.py` — S/N^2 weighted observation-to-source merge used by `merge_by_uid_d9l2.py`
+- `scripts/helpers/build_split_v2.py` — [Fe/H]–[C/Fe] binning scheme and `classify` used by `fig01_bins_plane_before_after.py`
+- `scripts/helpers/plot_style.py` — shared figure style and dense-scatter/diagonal panel helpers
 
 ## 2. Run the workflow in order
 

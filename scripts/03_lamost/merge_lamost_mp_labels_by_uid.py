@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Table 4 for all MP candidate sources: merge LAMOST low-resolution labels to one row per uid.
 
-Uses the same S/N^2 weighting as pipeline/merge_by_uid.py:
+Uses the same S/N^2 weighting as helpers/merge_by_uid.py:
     snr = clip(snrg, 1.0, None)
     w   = snr^2
     weighted_mean = sum(w * x) / sum(w)

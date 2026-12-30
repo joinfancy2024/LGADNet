@@ -2,8 +2,7 @@
 # -*- coding: utf-8 -*-
 """Independent-test-set performance figure for the final candidate A model.
 
-Four parameter panels: log g, Teff, [C/Fe], and [Fe/H].  Styling follows
-LGADNET_ROOT/plot_style.py: Times New Roman, inward ticks with top/right
+Four parameter panels: log g, Teff, [C/Fe], and [Fe/H].  Styling follows scripts/helpers/plot_style.py: Times New Roman, inward ticks with top/right
 ticks, percentile-based axis limits, y=x dash-dotted line, green dashed
 +/-3 sigma lines, and a wheat statistics box giving bias, MAE and RMSE.
 Panels carry no (a)/(b) letters, as in the GALAH comparison figure (Fig. 4).
@@ -29,7 +28,8 @@ LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
 SEARCH_ROOT = Path(
     os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
 )
-sys.path.insert(0, str(LGADNET_ROOT))
+HELPERS = Path(__file__).resolve().parents[1] / "helpers"
+sys.path.insert(0, str(HELPERS))
 from plot_style import apply_style, diagonal_panel, density_colorbar  # noqa: E402
 
 DEFAULT_NPZ = (

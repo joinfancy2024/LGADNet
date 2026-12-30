@@ -20,7 +20,7 @@ LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
 SEARCH_ROOT = Path(
     os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
 )
-PIPE = LGADNET_ROOT / "pipeline"
+PIPE = Path(__file__).resolve().parents[1] / "helpers"
 sys.path.insert(0, str(PIPE))
 from build_split_v2 import SCHEME, classify  # noqa: E402
 

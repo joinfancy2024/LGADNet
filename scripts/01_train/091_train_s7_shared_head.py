@@ -397,7 +397,7 @@ def main():
     os.makedirs(cfg["work_dir"], exist_ok=True)
     logger = setup_logger(cfg["work_dir"], cfg["experiment_name"],
                           cfg["log_to_console"])
-    logger.info("配置参数: " + "=" * 50)
+    logger.info("Configuration: " + "=" * 50)
     logger.info(json.dumps(cfg, indent=4, ensure_ascii=False))
     logger.info("=" * 50)
 
@@ -416,12 +416,12 @@ def main():
         norm=cfg["norm"],
     )
     if cfg["arch"] == "lgadnet":
-        logger.info("门控: orig_pre (x + pos -> gate -> Transformer)")
+        logger.info("Gating: orig_pre (x + pos -> gate -> Transformer)")
     elif cfg["arch"] == "cnn_transformer":
-        logger.info("消融: 无门控（标准 Transformer）")
+        logger.info("Ablation: no gating (standard Transformer)")
     else:
-        logger.info("消融: 纯 CNN（无 Transformer、无门控）")
-    logger.info(f"可训练参数量: "
+        logger.info("Ablation: CNN only (no Transformer, no gating)")
+    logger.info(f"Trainable parameters: "
                 f"{sum(p.numel() for p in model.parameters() if p.requires_grad):,}")
 
     train_dataset = CustomDataset(cfg["train_feature_path"],
@@ -434,8 +434,8 @@ def main():
                                  cfg["test_label_path"],
                                  ref_mean=train_dataset.label_mean,
                                  ref_std=train_dataset.label_std)
-    logger.info(f"训练集: {len(train_dataset)} | 验证集: {len(val_dataset)} "
-                f"| 独立测试集: {len(test_dataset)}")
+    logger.info(f"Train set: {len(train_dataset)} | Val set: {len(val_dataset)} "
+                f"| Independent test set: {len(test_dataset)}")
 
     train_loader = DataLoader(train_dataset, batch_size=cfg["batch_size"],
                               shuffle=True, num_workers=cfg["num_workers"],
@@ -578,14 +578,14 @@ def main():
         if es_patience > 0 and no_improve >= es_patience:
             stopped_early = True
             logger.info(
-                f"早停: 连续 {no_improve} 轮验证损失未改善超过 "
-                f"{es_min_delta:g}（最佳 Epoch {best_epoch}）"
+                f"Early stopping: validation loss did not improve by more than "
+                f"{es_min_delta:g} for {no_improve} epochs (best epoch {best_epoch})"
             )
             break
 
     logger.info(
-        f"训练结束{'（早停）' if stopped_early else ''}！"
-        f"最佳验证损失: {best_val_loss:.4f} (Epoch {best_epoch})"
+        f"Training finished{' (early stopped)' if stopped_early else ''}. "
+        f"Best validation loss: {best_val_loss:.4f} (epoch {best_epoch})"
     )
 
     eval_list = list(topk_paths) if (top_k > 0 and topk_paths) else [
@@ -600,7 +600,7 @@ def main():
                             train_dataset.label_mean,
                             train_dataset.label_std, loss_fn=loss_fn)
         logger.info("=" * 70)
-        logger.info(f"[独立测试集评估 #{rank}/{len(eval_list)} — Epoch {ep}, "
+        logger.info(f"[Independent test evaluation #{rank}/{len(eval_list)} - epoch {ep}, "
                     f"Val Loss {vloss:.4f}]")
         logger.info(f"  Test Loss: {r['loss']:.4f}")
         logger.info(f"  Test MAE [logg,Teff,C/Fe,Fe/H]: "
@@ -619,7 +619,7 @@ def main():
 
     if len(rows) > 1:
         logger.info("=" * 70)
-        logger.info("[Top-K 汇总 —— 各权重在独立测试集上的表现]")
+        logger.info("[Top-K summary: performance of each checkpoint on the independent test set]")
         for ep, vloss, r, _ in rows:
             m = r["mae"]
             logger.info(
@@ -640,7 +640,7 @@ def main():
         best_epoch=best_epoch,
         best_val_loss=best_val_loss,
     )
-    logger.info(f"独立测试集预测值已保存至: {pred_save_path}")
+    logger.info(f"Independent test predictions saved to: {pred_save_path}")
     return 0
 
 

@@ -49,7 +49,7 @@ WEIGHTS = [
 
 # Reuse existing metadata/classification definitions only; old model/preproc are not used.
 _spec = importlib.util.spec_from_file_location(
-    "dr12_predict_meta", LGADNET_ROOT / "pipeline/01_predict_lgadnet_dr12.py"
+    "dr12_predict_meta", SCRIPTS_ROOT / "helpers/dr12_predict_meta.py"
 )
 predmeta = importlib.util.module_from_spec(_spec)
 sys.modules["dr12_predict_meta"] = predmeta
