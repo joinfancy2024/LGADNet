@@ -6,7 +6,7 @@ Candidate A = mean of three shared_only + orig_pre checkpoints:
   ep025, ep021, ep013
 
 D9_L2 preprocessing is copied from
-scripts/00_data/090_build_D9_globalnorm.py:
+scripts/data/prepare_dataset.py:
   raw FLUX -> rest wavelength -> interpolate 3900-8800 A (1 A grid)
   -> per-spectrum L2 direction normalization scaled to RMS=1
   (no SavGol, no polynomial continuum, no mean/std standardization).
@@ -47,17 +47,13 @@ WEIGHTS = [
     LGADNET_ROOT / "globalnorm_exp/out_S7_shared_only_L2/S7_shared_only_L2_ep013_v0.0758.pth",
 ]
 
-# Reuse existing metadata/classification definitions only; old model/preproc are not used.
-_spec = importlib.util.spec_from_file_location(
-    "dr12_predict_meta", SCRIPTS_ROOT / "helpers/dr12_predict_meta.py"
-)
-predmeta = importlib.util.module_from_spec(_spec)
-sys.modules["dr12_predict_meta"] = predmeta
-_spec.loader.exec_module(predmeta)
+# Reuse shared metadata/classification definitions from scripts/utils.py.
+sys.path.insert(0, str(SCRIPTS_ROOT))
+import utils as predmeta  # noqa: E402
 
 # Reuse the candidate-A model definition from the clean training script.
 _spec2 = importlib.util.spec_from_file_location(
-    "candidate_a_model", SCRIPTS_ROOT / "01_train/091_train_s7_shared_head.py"
+    "candidate_a_model", SCRIPTS_ROOT / "training/train_model.py"
 )
 sh = importlib.util.module_from_spec(_spec2)
 sys.modules["candidate_a_model"] = sh

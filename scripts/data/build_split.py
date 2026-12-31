@@ -2,27 +2,25 @@
 # -*- coding: utf-8 -*-
 """Build split_v2: per-class [Fe/H] x [C/Fe] stratification.
 
-Differences from split/build_split.py (v1, left untouched):
-  * each of the three classes gets its own [Fe/H] and [C/Fe] bin edges,
-    placed densely where the Aoki criterion flips
-    ([Fe/H] = -1.0 gate, [C/Fe] = 0.7 threshold);
-  * CEMP is kept in full, MP and Other are capped per cell (default 300);
-  * per-cell subsampling is seeded from the cell key (md5), so the draw is
-    reproducible and does not shift when unrelated rows change;
-  * the star-level 7:1:2 split (uid, seed 42) and the test set are unchanged.
-
-Usage:
-    python build_split_v2.py [--cap 300] [--val-cap 43] [--out split_v2]
+This script creates the training/validation/test split and defines the
+per-class binning scheme used by the stratification figure. The shared
+Aoki classification function lives in scripts/utils.py.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from utils import classify  # noqa: E402
 
 ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
 SRC = Path(os.environ.get(
@@ -45,14 +43,6 @@ SCHEME = {
                   feh=[-1.0, -0.7, -0.4, -0.2, 0.0, 0.2, 0.5, np.inf],
                   cfe=[-np.inf, -0.4, -0.2, -0.05, 0.05, 0.2, 0.4, np.inf]),
 }
-
-
-def classify(df: pd.DataFrame) -> np.ndarray:
-    logl = (np.log10(0.8) + np.log10(10 ** 4.4377 / 10 ** df.LOGG)
-            + 4 * np.log10(df.TEFF / 5772.0))
-    th = np.where(logl <= 2.3, 0.7, 3.0 - logl)
-    return np.where((df.FE_H < -1.0) & (df.C_FE >= th), "CEMP",
-                    np.where(df.FE_H < -1.0, "MP", "Other"))
 
 
 def sample_cell(g: pd.DataFrame, cap: int | None, key: str) -> pd.DataFrame:
@@ -109,7 +99,6 @@ def main() -> None:
     tr = build(t[t.uid.isin(sets["train"])], 1.0)
     va = build(t[t.uid.isin(sets["val"])], a.val_cap / a.cap)
     te = t[t.uid.isin(sets["test"])].reset_index(drop=True)
-    te["cls"] = te["cls"]  # keep column
     tr.to_csv(out / "train.csv", index=False)
     va.to_csv(out / "val.csv", index=False)
     te.to_csv(out / "test_full.csv", index=False)

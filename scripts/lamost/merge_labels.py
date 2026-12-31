@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Table 4 for all MP candidate sources: merge LAMOST low-resolution labels to one row per uid.
 
-Uses the same S/N^2 weighting as helpers/merge_by_uid.py:
+Uses the same S/N^2 weighting as utils.merge_by_uid:
     snr = clip(snrg, 1.0, None)
     w   = snr^2
     weighted_mean = sum(w * x) / sum(w)
@@ -23,7 +23,7 @@ SRC = SEARCH_ROOT / "lamost_lrs/lamost_lrs_stellar_by_mp_uid.csv.gz"
 OUT = SEARCH_ROOT / "lamost_lrs/table4_lamost_mp_uid_labels.csv.gz"
 SUMMARY = SEARCH_ROOT / "lamost_lrs/table4_mp_summary.txt"
 
-PARAMS = ["teff", "logg", "feh"]
+LAMOST_PARAMS = ["teff", "logg", "feh"]
 
 
 def main():
@@ -34,7 +34,7 @@ def main():
         raise SystemExit(f"duplicated obsid rows: {n_dup}")
     # Only rows with finite values in all three labels and finite snr
     snr = np.clip(pd.to_numeric(d["snrg"], errors="coerce").to_numpy(np.float64), 1.0, None)
-    X = d[PARAMS].to_numpy(np.float64)
+    X = d[LAMOST_PARAMS].to_numpy(np.float64)
     ok = np.isfinite(X).all(axis=1) & np.isfinite(snr)
     if not ok.all():
         print(f"dropping invalid rows: {int((~ok).sum()):,}", flush=True)

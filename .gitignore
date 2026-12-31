@@ -9,3 +9,6 @@ __pycache__/
 
 # Chinese working copy (not published; repo is English-only)
 README_zh.md
+
+# Local release output (not published)
+release/

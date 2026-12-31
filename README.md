@@ -75,19 +75,22 @@ $LGADNET_ROOT/
     └── egp/                                # EGP table
 ```
 
-Shared helper modules are part of this repository under `scripts/helpers/`:
+Shared functions are collected in `scripts/utils.py`:
 
-- `scripts/helpers/dr12_predict_meta.py` — metadata fields and CEMP classification used by `stream_parts_d9l2.py`
-- `scripts/helpers/merge_by_uid.py` — S/N^2 weighted observation-to-source merge used by `merge_by_uid_d9l2.py`
-- `scripts/helpers/build_split_v2.py` — [Fe/H]–[C/Fe] binning scheme and `classify` used by `fig01_bins_plane_before_after.py`
-- `scripts/helpers/plot_style.py` — shared figure style and dense-scatter/diagonal panel helpers
+- metadata fields and CEMP classification used by `predict_shards.py` and `merge_by_uid.py`;
+- the S/N^2 weighted observation-to-source merge used by `merge_by_uid.py`;
+- shared figure style and dense-scatter/diagonal panel helpers used by the figure scripts.
+
+The dataset split construction and per-class [Fe/H]–[C/Fe] binning scheme live in
+`scripts/data/build_split.py`.
 
 ## 2. Run the workflow in order
 
-### 00_data — build the D9_L2 dataset
+### data — build the D9_L2 dataset
 
 ```bash
-python scripts/00_data/090_build_D9_globalnorm.py
+python scripts/data/prepare_dataset.py
+python scripts/data/build_split.py
 ```
 
 Reads `ds/ds_v2/new_dataset_{train,val,test}_y.csv` and the LAMOST FITS files
@@ -95,10 +98,10 @@ referenced by `fits_source_path` (or `--dr12-map`), and writes the normalized
 D9_L2 `new_dataset_{train,val,test}_x.npy` and label tables to
 `search_A_D9L2/dataset/ds_D9_L2/`.
 
-### 01_train — train the model
+### training — train the model
 
 ```bash
-python scripts/01_train/091_train_s7_shared_head.py
+python scripts/training/train_model.py
 ```
 
 Trains the shared-head LGADNet candidate-A model. Architecture ablations are
@@ -106,90 +109,90 @@ available with `--arch cnn_transformer` and `--arch cnn_only`; run directories
 and other hyperparameters can be overridden with `--work-dir`, `--data-dir`,
 `--max-epochs`, and the other CLI options.
 
-### 02_infer — DR12 streaming inference and deduplication
+### inference — DR12 streaming inference and deduplication
 
-Run `stream_parts_d9l2.py` for each DR12 shard and part (the manifest and FITS
+Run `predict_shards.py` for each DR12 shard and part (the manifest and FITS
 directories are configurable with `--manifest-dir` and `--split-dir`):
 
 ```bash
-python scripts/02_infer/stream_parts_d9l2.py --shard <shard> --part <part>
-python scripts/02_infer/merge_stream_d9l2.py
-python scripts/02_infer/merge_by_uid_d9l2.py
+python scripts/inference/predict_shards.py --shard <shard> --part <part>
+python scripts/inference/merge_predictions.py
+python scripts/inference/merge_by_uid.py
 ```
 
-`stream_parts_d9l2.py` predicts with the three candidate-A checkpoints and
+`predict_shards.py` predicts with the three candidate-A checkpoints and
 writes parts under `search_A_D9L2/stream/`. The merge script concatenates all
-successful parts; `merge_by_uid_d9l2.py` applies the S/N^2 weighted
+successful parts; `merge_by_uid.py` applies the S/N^2 weighted
 observation-to-source merge and writes `merged_uid/sources_uid.csv.gz` and
 `merged_uid/epochs_uid.csv.gz`.
 
-### 03_lamost — LAMOST low-resolution labels
+### lamost — LAMOST low-resolution labels
 
 ```bash
-python scripts/03_lamost/query_lamost_lrs_by_mp_uid.py
-python scripts/03_lamost/merge_lamost_mp_labels_by_uid.py
-python scripts/03_lamost/build_mp_labeled_table.py
+python scripts/lamost/query_labels.py
+python scripts/lamost/merge_labels.py
+python scripts/lamost/build_table.py
 ```
 
 These query LAMOST DR12 LRS stellar parameters for MP candidate uids, merge
 the labels per uid, and build the labelled MP source table.
 
-### 04_uncertainty — uncertainties for all MP sources
+### uncertainty — uncertainties for all MP sources
 
 ```bash
-python scripts/04_uncertainty/mp_uncertainty_d9l2.py --stage all
+python scripts/uncertainty/estimate_uncertainty.py --stage all
 ```
 
 Runs the `build`, `predict`, and `aggregate` stages and writes
 `uncertainty/mp_uid_uncertainties.csv.gz`.
 
-### 05_catalog — P_CEMP and release catalog
+### catalog — P_CEMP and release catalog
 
 ```bash
-python scripts/05_catalog/build_pcemp_final_d9l2.py
-python scripts/05_catalog/build_release_catalog_d9l2.py
+python scripts/catalog/compute_pcemp.py
+python scripts/catalog/build_catalog.py
 ```
 
 The first script computes `P_CEMP` for the reliable CEMP candidates; the
-second assembles the final released MP/CEMP source catalog under
-`merged_uid/`.
+second assembles the final MP/CEMP source catalog at
+`release/catalog.csv.gz`.
 
-### 06_eval — evaluation and external comparisons
+### evaluation — evaluation and external comparisons
 
 ```bash
-python scripts/06_eval/make_candidateA_top3_npz.py
-python scripts/06_eval/eval_9rows_all.py
-python scripts/06_eval/match_galah_d9l2.py
-python scripts/06_eval/build_liu_compare_d9l2.py
+python scripts/evaluation/average_predictions.py
+python scripts/evaluation/evaluate_models.py
+python scripts/evaluation/match_galah.py
+python scripts/evaluation/compare_liu.py
 ```
 
 These produce the candidate-A test prediction archive, the nine-row model
 comparison tables, the GALAH DR4 validation match, and the Liu et al. (2026)
 comparison tables.
 
-### 07_figures — paper figures
+### figures — paper figures
 
 ```bash
-python scripts/07_figures/fig01_bins_plane_before_after.py
-python scripts/07_figures/fig02_representative_spectra_v2.py
-python scripts/07_figures/fig03_prediction_comparison_test.py
-python scripts/07_figures/fig06_fig_test_pcemp.py
-python scripts/07_figures/fig08_ch_gband_cfe_low_high_three_intervals_1x3_clean_notitle.py
-python scripts/07_figures/fig09_egp_train_vs_cemp_reliable.py
-python scripts/07_figures/fig10_cemp_parameter_density_reliable.py
-python scripts/07_figures/fig11_liu_emp_compare.py
-python scripts/07_figures/plot_galah_params_d9l2.py
+python scripts/figures/bins_plane.py
+python scripts/figures/representative_spectra.py
+python scripts/figures/prediction_comparison.py
+python scripts/figures/confidence.py
+python scripts/figures/ch_gband.py
+python scripts/figures/egp.py
+python scripts/figures/parameter_density.py
+python scripts/figures/liu_emp.py
+python scripts/figures/galah_params.py
 ```
 
 Figures are written to `LGADNET_FIGURE_DIR` (default
 `search_A_D9L2/figures`), with statistics JSON files under
-`search_A_D9L2/figures/stats/` where applicable. `fig06` runs after the P_CEMP
-table exists; the EGP figures run after `08_egp`.
+`search_A_D9L2/figures/stats/` where applicable. The `confidence.py` script
+runs after the P_CEMP table exists; the EGP figures run after `egp`.
 
-### 08_egp — CH G-band EGP index
+### egp — CH G-band EGP index
 
 ```bash
-python scripts/08_egp/egp_d9l2.py
+python scripts/egp/build_egp.py
 ```
 
 Computes the Placco et al. (2011) EGP index for the reliable final CEMP
@@ -197,48 +200,49 @@ candidates and the training CEMPs, writing `egp/rep_egp.csv`.
 
 ## 3. Script index
 
-### 00_data
-- `090_build_D9_globalnorm.py`: build the D9_L2 normalized training/validation/test arrays.
+### data
+- `prepare_dataset.py`: build the D9_L2 normalized training/validation/test arrays.
+- `build_split.py`: build the stratified training/validation/test split tables and define the [Fe/H]–[C/Fe] bins.
 
-### 01_train
-- `091_train_s7_shared_head.py`: train the candidate-A shared-head model and architecture ablations.
+### training
+- `train_model.py`: train the candidate-A shared-head model and architecture ablations.
 
-### 02_infer
-- `stream_parts_d9l2.py`: streaming DR12 inference for one shard part.
-- `merge_stream_d9l2.py`: concatenate streaming prediction parts.
-- `merge_by_uid_d9l2.py`: deduplicate predictions by LAMOST uid with S/N^2 weighting.
+### inference
+- `predict_shards.py`: streaming DR12 inference for one shard part.
+- `merge_predictions.py`: concatenate streaming prediction parts.
+- `merge_by_uid.py`: deduplicate predictions by LAMOST uid with S/N^2 weighting.
 
-### 03_lamost
-- `query_lamost_lrs_by_mp_uid.py`: query LAMOST DR12 LRS stellar parameters for MP uids.
-- `merge_lamost_mp_labels_by_uid.py`: merge LAMOST labels to one row per uid.
-- `build_mp_labeled_table.py`: build the labelled MP source table.
+### lamost
+- `query_labels.py`: query LAMOST DR12 LRS stellar parameters for MP uids.
+- `merge_labels.py`: merge LAMOST labels to one row per uid.
+- `build_table.py`: build the labelled MP source table.
 
-### 04_uncertainty
-- `mp_uncertainty_d9l2.py`: three-seed reference uncertainty workflow for all MP sources.
+### uncertainty
+- `estimate_uncertainty.py`: three-seed reference uncertainty workflow for all MP sources.
 
-### 05_catalog
-- `build_pcemp_final_d9l2.py`: compute P_CEMP for reliable CEMP candidates.
-- `build_release_catalog_d9l2.py`: assemble the final MP/CEMP release catalog.
+### catalog
+- `compute_pcemp.py`: compute P_CEMP for reliable CEMP candidates.
+- `build_catalog.py`: assemble the final MP/CEMP release catalog.
 
-### 06_eval
-- `make_candidateA_top3_npz.py`: build the candidate-A test prediction archive.
-- `eval_9rows_all.py`: evaluate top-5 checkpoints and their means on the test set.
-- `match_galah_d9l2.py`: match candidates to GALAH DR4 within 3 arcsec.
-- `build_liu_compare_d9l2.py`: compare against the Liu et al. (2026) catalog.
+### evaluation
+- `average_predictions.py`: build the candidate-A test prediction archive.
+- `evaluate_models.py`: evaluate top-5 checkpoints and their means on the test set.
+- `match_galah.py`: match candidates to GALAH DR4 within 3 arcsec.
+- `compare_liu.py`: compare against the Liu et al. (2026) catalog.
 
-### 07_figures
-- `fig01_bins_plane_before_after.py`: training sample in the [Fe/H]-[C/Fe] plane before/after capping.
-- `fig02_representative_spectra_v2.py`: representative preprocessed spectra for the three classes.
-- `fig03_prediction_comparison_test.py`: independent-test parameter comparison.
-- `fig06_fig_test_pcemp.py`: [C/Fe] versus CEMP confidence.
-- `fig08_ch_gband_cfe_low_high_three_intervals_1x3_clean_notitle.py`: CH G-band profiles in three parameter windows.
-- `fig09_egp_train_vs_cemp_reliable.py`: EGP distribution for training CEMP and final CEMP candidates.
-- `fig10_cemp_parameter_density_reliable.py`: density of reliable CEMP candidates in parameter space.
-- `fig11_liu_emp_compare.py`: CEMP/EMP comparison with Liu et al. (2026).
-- `plot_galah_params_d9l2.py`: GALAH DR4 four-parameter validation figure.
+### figures
+- `bins_plane.py`: training sample in the [Fe/H]-[C/Fe] plane before/after capping.
+- `representative_spectra.py`: representative preprocessed spectra for the three classes.
+- `prediction_comparison.py`: independent-test parameter comparison.
+- `confidence.py`: [C/Fe] versus CEMP confidence.
+- `ch_gband.py`: CH G-band profiles in three parameter windows.
+- `egp.py`: EGP distribution for training CEMP and final CEMP candidates.
+- `parameter_density.py`: density of reliable CEMP candidates in parameter space.
+- `liu_emp.py`: CEMP/EMP comparison with Liu et al. (2026).
+- `galah_params.py`: GALAH DR4 four-parameter validation figure.
 
-### 08_egp
-- `egp_d9l2.py`: build EGP inputs and compute the EGP index.
+### egp
+- `build_egp.py`: build EGP inputs and compute the EGP index.
 
 ## 4. Dependencies and citation
 

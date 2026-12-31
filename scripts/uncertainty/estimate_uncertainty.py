@@ -36,12 +36,15 @@ SEARCH_ROOT = Path(
     os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
 )
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from utils import PARAMS  # noqa: E402
 DEFAULT_OUTDIR = SEARCH_ROOT / "uncertainty"
 
 SOURCES = SEARCH_ROOT / "merged_uid/sources_uid.csv.gz"
 EPOCHS = SEARCH_ROOT / "merged_uid/epochs_uid.csv.gz"
 MERGED = SEARCH_ROOT / "merged/A_D9L2_dr12_predictions.csv.gz"
-STREAM_SCRIPT = SCRIPTS_ROOT / "02_infer/stream_parts_d9l2.py"
+STREAM_SCRIPT = SCRIPTS_ROOT / "inference/predict_shards.py"
 
 W_2024 = [
     LGADNET_ROOT / "globalnorm_exp/out_S7_shared_only_L2/S7_shared_only_L2_ep025_v0.0740.pth",
@@ -57,7 +60,6 @@ W_2026 = [
     LGADNET_ROOT / "globalnorm_exp/out_A_shared_only_seed2026_L2/A_shared_only_seed2026_L2_ep017_v0.0731.pth",
 ]
 WEIGHTS = W_2024 + W_2025 + W_2026
-PARAMS = ["LOGG", "TEFF", "C_FE", "FE_H"]
 SEEDS = ["s2024", "s2025", "s2026"]
 
 

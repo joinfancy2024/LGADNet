@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """GALAH DR4 external validation figure: four-parameter comparison.
 
-Style follows scripts/helpers/plot_style.py (Times New Roman, aligned with
+Style follows scripts/utils.py (Times New Roman, aligned with
 pipelines4).  Only the published four-parameter panel figure is produced.
 """
 import os
@@ -19,9 +19,9 @@ LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
 SEARCH_ROOT = Path(
     os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
 )
-HELPERS = Path(__file__).resolve().parents[1] / "helpers"
-sys.path.insert(0, str(HELPERS))
-from plot_style import apply_style, diagonal_panel, density_colorbar  # noqa: E402
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS_ROOT))
+from utils import apply_style, diagonal_panel, density_colorbar  # noqa: E402
 
 PAPER = Path(os.environ.get("LGADNET_FIGURE_DIR", SEARCH_ROOT / "figures"))
 PAPER.mkdir(parents=True, exist_ok=True)

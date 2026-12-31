@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Training sample before and after the per-cell cap in the ([Fe/H], [C/Fe])
-plane, with the cell edges of build_split_v2.py overlaid.
+plane, with the cell edges of data/build_split.py overlaid.
 
 Inputs:
   labels/spectrum_labels_usable.csv
@@ -20,9 +20,12 @@ LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
 SEARCH_ROOT = Path(
     os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
 )
-PIPE = Path(__file__).resolve().parents[1] / "helpers"
-sys.path.insert(0, str(PIPE))
-from build_split_v2 import SCHEME, classify  # noqa: E402
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = SCRIPTS_ROOT / "data"
+sys.path.insert(0, str(SCRIPTS_ROOT))
+sys.path.insert(0, str(DATA_DIR))
+from build_split import SCHEME  # noqa: E402
+from utils import classify  # noqa: E402
 
 import matplotlib
 matplotlib.use("Agg")

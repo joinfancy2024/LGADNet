@@ -19,7 +19,7 @@ SEARCH_ROOT = Path(
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
 
 spec = importlib.util.spec_from_file_location(
-    "sh", SCRIPTS_ROOT / "01_train/091_train_s7_shared_head.py"
+    "sh", SCRIPTS_ROOT / "training/train_model.py"
 )
 sh = importlib.util.module_from_spec(spec)
 sys.modules["sh"] = sh
