@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Build the candidate-A mean_top3 independent-test prediction archive."""
+"""Build the mean top-3 independent-test prediction archive."""
 
-import os
-import glob
+import argparse
 import importlib.util
 import sys
 from pathlib import Path
@@ -12,11 +11,10 @@ import numpy as np
 import pandas as pd
 import torch
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import DATASET_DIR, EVALUATION_DIR, MODEL_WEIGHTS_DIR  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
     "sh", SCRIPTS_ROOT / "training/train_model.py"
@@ -25,19 +23,28 @@ sh = importlib.util.module_from_spec(spec)
 sys.modules["sh"] = sh
 spec.loader.exec_module(sh)
 
-test = pd.read_csv(LGADNET_ROOT / "ds/ds_D9_L2/new_dataset_test_y.csv")
-t = test[["LOGG", "TEFF", "C_FE", "FE_H"]].values.astype(np.float32)
-dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-x = np.load(LGADNET_ROOT / "ds/ds_D9_L2/new_dataset_test_x.npy", mmap_mode="r")
-outdir = LGADNET_ROOT / "globalnorm_exp/out_S7_shared_only_L2"
+test = None
+t = None
+dev = None
+x = None
+WEIGHTS = [
+    MODEL_WEIGHTS_DIR / "model_1.pth",
+    MODEL_WEIGHTS_DIR / "model_2.pth",
+    MODEL_WEIGHTS_DIR / "model_3.pth",
+]
 
 
 def main():
+    global test, t, dev, x
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.parse_args()
+    test = pd.read_csv(DATASET_DIR / "test_y.csv")
+    t = test[["LOGG", "TEFF", "C_FE", "FE_H"]].values.astype(np.float32)
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    x = np.load(DATASET_DIR / "test_x.npy", mmap_mode="r")
     ps = []
-    for e in [25, 21, 13]:
-        pth = glob.glob(str(outdir / f"*ep{e:03d}_*.pth"))
-        assert len(pth) == 1, (e, pth)
-        ck = torch.load(pth[0], map_location=dev, weights_only=False)
+    for pth in WEIGHTS:
+        ck = torch.load(pth, map_location=dev, weights_only=False)
         cfg = ck["config"]
         model = sh.LGADNet(
             num_label=cfg["num_label"],
@@ -72,7 +79,8 @@ def main():
         )
 
     pred = np.mean(ps, axis=0).astype(np.float32)
-    out = outdir / "S7_shared_only_L2_test_predictions_mean_top3.npz"
+    EVALUATION_DIR.mkdir(parents=True, exist_ok=True)
+    out = EVALUATION_DIR / "test_predictions_mean_top3.npz"
     np.savez(
         out,
         preds_orig=pred,

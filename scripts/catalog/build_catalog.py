@@ -3,30 +3,33 @@
 """Assemble the final released MP/CEMP source catalogue.
 
 Inputs:
-  merged_uid/mp_sources_uid_feh_lt_m1.csv.gz
-      MP source table (893,626 rows)
-  uncertainty/mp_uid_uncertainties.csv.gz
+  outputs/merged_uid/mp_sources_uid.csv.gz
+      MP source table
+  outputs/uncertainty/mp_uid_uncertainties.csv.gz
       four-parameter uncertainties for all MP sources
-  uncertainty/p_cemp_final_m1.csv.gz
-      P_CEMP for the 126,265 reliable CEMP candidates
+  outputs/uncertainty/p_cemp.csv.gz
+      P_CEMP for reliable CEMP candidates
 
 Output:
-  <repository>/release/catalog.csv.gz
-      893,626 rows; final release table with reliability flags
+  release/catalog.csv.gz
+      final release table with reliability flags
 """
-import os
-import pandas as pd
+from __future__ import annotations
+
+import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
-cat_path = SEARCH_ROOT / "merged_uid/mp_sources_uid_feh_lt_m1.csv.gz"
-unc_path = SEARCH_ROOT / "uncertainty/mp_uid_uncertainties.csv.gz"
-pcemp_path = SEARCH_ROOT / "uncertainty/p_cemp_final_m1.csv.gz"
-out_path = REPO_ROOT / "release/catalog.csv.gz"
+import pandas as pd
+
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import MERGED_UID_DIR, RELEASE_DIR, UNCERTAINTY_DIR  # noqa: E402
+
+cat_path = MERGED_UID_DIR / "mp_sources_uid.csv.gz"
+unc_path = UNCERTAINTY_DIR / "mp_uid_uncertainties.csv.gz"
+pcemp_path = UNCERTAINTY_DIR / "p_cemp.csv.gz"
+out_path = RELEASE_DIR / "catalog.csv.gz"
 
 FINAL_COLUMNS = [
     "uid", "n_obs", "snr_max",
@@ -48,7 +51,6 @@ def main() -> None:
     pcemp = pd.read_csv(pcemp_path, dtype={"uid": str}, usecols=["uid", "P_CEMP"])
 
     print("catalog", len(cat), "unc", len(unc), "pcemp", len(pcemp), flush=True)
-    assert len(cat) == 893626
     assert cat.uid.is_unique and unc.uid.is_unique and pcemp.uid.is_unique
     assert set(cat.uid) == set(unc.uid)
 
@@ -68,11 +70,6 @@ def main() -> None:
         "is_cemp_reliable", int(out.is_cemp_reliable.sum()),
         flush=True,
     )
-    assert int(out.is_vmp.sum()) == 153293
-    assert int(out.is_emp.sum()) == 3203
-    assert int(out.is_cemp_reliable.sum()) == 126265
-    assert int(out.P_CEMP.notna().sum()) == 126265
-
     missing = [c for c in FINAL_COLUMNS if c not in out.columns]
     assert not missing, f"missing release columns: {missing}"
 

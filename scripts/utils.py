@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Shared utilities for the LGADNet D9_L2 workflow.
+"""Shared utilities for the LGADNet workflow.
 
 This module contains:
   * FITS metadata extraction and prediction-table column definitions;
@@ -14,8 +14,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from astropy.io import fits
+from scipy.interpolate import interp1d
 
 PARAMS = ["LOGG", "TEFF", "C_FE", "FE_H"]
+SPECTRAL_WL_GRID = np.arange(3900.0, 8801.0, 1.0)
 
 FITS_METADATA_KEYS = {
     "obsid": "OBSID",
@@ -110,6 +113,64 @@ def aoki_logl_threshold(logg, teff, clip_teff_min: float | None = None):
     return log_l, threshold
 
 
+def preprocess_spectrum_arrays(w, f, z):
+    """Apply the shared spectral preprocessing to wavelength/flux arrays.
+
+    Returns (flux_float32, "success") or (None, reason).
+    """
+    w = np.asarray(w, dtype=np.float64).ravel()
+    f = np.asarray(f, dtype=np.float64).ravel()
+    if not np.isfinite(z) or z <= -1.0:
+        return None, "invalid_z"
+
+    finite = np.isfinite(w) & np.isfinite(f) & (w > 0)
+    wr = w[finite] / (1.0 + float(z))
+    ff = f[finite]
+    if wr.size < 4:
+        return None, "too_few_points"
+
+    order = np.argsort(wr)
+    wr = wr[order]
+    ff = ff[order]
+    _, ui = np.unique(wr, return_index=True)
+    wr = wr[ui]
+    ff = ff[ui]
+
+    mask = (wr >= SPECTRAL_WL_GRID[0]) & (wr <= SPECTRAL_WL_GRID[-1])
+    wr = wr[mask]
+    ff = ff[mask]
+    if wr.size < 4:
+        return None, "too_few_points_in_range"
+
+    try:
+        interp = interp1d(
+            wr, ff, kind="cubic", bounds_error=False,
+            fill_value=(ff[0], ff[-1]),
+        )
+        fi = np.asarray(interp(SPECTRAL_WL_GRID), dtype=np.float64)
+    except Exception:
+        return None, "interp_error"
+
+    if not np.all(np.isfinite(fi)):
+        return None, "non_finite"
+    rms = float(np.sqrt(np.mean(fi * fi)))
+    if not np.isfinite(rms) or rms <= 0:
+        return None, "bad_rms"
+    return (fi / rms).astype(np.float32), "success"
+
+
+def preprocess_spectrum_file(path, z):
+    """Read a FITS spectrum and apply the shared preprocessing."""
+    try:
+        with fits.open(path, memmap=False) as h:
+            d = h[1].data
+            w = np.asarray(d["WAVELENGTH"], dtype=np.float64).ravel()
+            f = np.asarray(d["FLUX"], dtype=np.float64).ravel()
+    except Exception:
+        return None, "fits_read_error"
+    return preprocess_spectrum_arrays(w, f, z)
+
+
 def classify_predictions(df: pd.DataFrame) -> pd.DataFrame:
     """Add logL, CEMP threshold, is_mp, is_cemp and class columns."""
     df = df.copy()
@@ -160,54 +221,77 @@ def classify(df: pd.DataFrame) -> np.ndarray:
     )
 
 
-def merge_by_uid(df: pd.DataFrame, key: str):
-    """Merge repeated observations by uid using S/N^2 weighting."""
-    n = len(df)
-    snr = np.clip(df["snrg"].to_numpy(dtype=np.float64), 1.0, None)
-    X = np.column_stack([df[p].to_numpy(dtype=np.float64) for p in PARAMS])
+def snr_weighted_group_stats(df: pd.DataFrame, key: str, params: list[str]):
+    """Filter invalid rows and compute S/N^2 weighted statistics by key.
 
+    Returns a dict with grouped keys, counts, weighted means, S/N statistics
+    and the representative row index per group (highest weight, first tie).
+    """
+    snr = np.clip(
+        pd.to_numeric(df["snrg"], errors="coerce").to_numpy(dtype=np.float64),
+        1.0, None,
+    )
+    X = np.column_stack([
+        pd.to_numeric(df[p], errors="coerce").to_numpy(dtype=np.float64)
+        for p in params
+    ])
     ok = np.isfinite(X).all(axis=1) & np.isfinite(snr)
     if not ok.all():
-        print(f"  drop invalid parameter rows: {int((~ok).sum()):,}", flush=True)
-        X, snr = X[ok], snr[ok]
+        print(f"  drop invalid measurement rows: {int((~ok).sum()):,}", flush=True)
         df = df.loc[ok].reset_index(drop=True)
-        n = len(df)
+        X = X[ok]
+        snr = snr[ok]
+    else:
+        df = df.reset_index(drop=True)
 
+    n = len(df)
     w = snr ** 2
-    codes, _ = pd.factorize(df[key], sort=False)
+    codes, uniques = pd.factorize(df[key].to_numpy(), sort=False)
     order = np.argsort(codes, kind="stable")
     c = codes[order]
     starts = np.r_[0, np.nonzero(np.diff(c))[0] + 1]
     counts = np.diff(np.r_[starts, n])
 
-    Xs, ws = X[order], w[order]
+    ws = w[order]
+    W = np.add.reduceat(ws, starts)
+    mean = np.add.reduceat(ws[:, None] * X[order], starts, axis=0) / W[:, None]
     snrs = snr[order]
-    oids = df["obsid"].to_numpy()[order]
-    ras = df["ra"].to_numpy()[order]
-    decs = df["dec"].to_numpy()[order]
-
-    def gsum(arr):
-        return np.add.reduceat(arr, starts, axis=0)
-
-    W = gsum(ws)
-    mean = gsum(ws[:, None] * Xs) / W[:, None]
     snr_max = np.maximum.reduceat(snrs, starts)
+    snr_mean = np.add.reduceat(snrs, starts) / counts
 
     gidx = np.repeat(np.arange(len(starts)), counts)
     wmax = np.maximum.reduceat(ws, starts)
     cand = np.flatnonzero(ws == wmax[gidx])
     first = cand[np.r_[True, gidx[cand][1:] != gidx[cand][:-1]]]
-    rep_obsid = oids[first]
-    rep_ra, rep_dec = ras[first], decs[first]
+    rep_idx = order[first]
+
+    return {
+        "df": df,
+        "group_keys": uniques[c[starts]],
+        "counts": counts,
+        "mean": mean,
+        "snr_max": snr_max,
+        "snr_mean": snr_mean,
+        "rep_idx": rep_idx,
+    }
+
+
+def merge_by_uid(df: pd.DataFrame, key: str):
+    """Merge repeated observations by uid using S/N^2 weighting."""
+    stats = snr_weighted_group_stats(df, key, PARAMS)
+    df = stats["df"]
+    mean = stats["mean"]
+    rep_idx = stats["rep_idx"]
 
     out = pd.DataFrame({
-        key: df[key].to_numpy()[order][starts],
-        "n_obs": counts,
-        "snr_max": snr_max,
+        key: stats["group_keys"],
+        "n_obs": stats["counts"],
+        "snr_max": stats["snr_max"],
         "LOGG": mean[:, 0], "TEFF": mean[:, 1],
         "C_FE": mean[:, 2], "FE_H": mean[:, 3],
-        "rep_obsid": rep_obsid,
-        "ra": rep_ra, "dec": rep_dec,
+        "rep_obsid": df["obsid"].to_numpy()[rep_idx],
+        "ra": df["ra"].to_numpy()[rep_idx],
+        "dec": df["dec"].to_numpy()[rep_idx],
     })
     out = classify_predictions(out)
     return out, df

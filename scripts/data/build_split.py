@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Build split_v2: per-class [Fe/H] x [C/Fe] stratification.
+"""Build the per-class [Fe/H] x [C/Fe] stratified train/validation/test split.
 
-This script creates the training/validation/test split and defines the
+This script creates the training/validation/test split tables and defines the
 per-class binning scheme used by the stratification figure. The shared
 Aoki classification function lives in scripts/utils.py.
 """
@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import os
 import sys
 from pathlib import Path
 
@@ -20,15 +19,11 @@ import pandas as pd
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import LABELS_DIR, SPLIT_DIR  # noqa: E402
 from utils import classify  # noqa: E402
 
-ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SRC = Path(os.environ.get(
-    "LGADNET_LABELS", ROOT / "labels/spectrum_labels_usable.csv"
-))
-OUT_DEFAULT = Path(os.environ.get(
-    "LGADNET_SPLIT_V2_OUT", ROOT / "split_v2"
-))
+SRC = LABELS_DIR / "spectrum_labels_usable.csv"
+OUT_DEFAULT = SPLIT_DIR
 SEED_SPLIT = 42
 
 # Per-class bin edges; denser around the Aoki criterion boundaries.
@@ -57,11 +52,11 @@ def sample_cell(g: pd.DataFrame, cap: int | None, key: str) -> pd.DataFrame:
 def build(df: pd.DataFrame, scale: float) -> pd.DataFrame:
     parts = []
     for cls, cfg in SCHEME.items():
-        s = df[df.cls == cls]
+        s = df[df["class"] == cls]
         if s.empty:
             continue
-        fe = pd.cut(s.FE_H, cfg["feh"])
-        ce = pd.cut(s.C_FE, cfg["cfe"])
+        fe = pd.cut(s["FE_H"], cfg["feh"], include_lowest=True)
+        ce = pd.cut(s["C_FE"], cfg["cfe"], include_lowest=True)
         if fe.isna().any() or ce.isna().any():
             raise ValueError(f"{cls}: samples fall outside the bin edges; widen them")
         s = s.assign(_cell=fe.astype(str) + "|" + ce.astype(str))
@@ -78,12 +73,16 @@ def main() -> None:
     ap.add_argument("--val-cap", type=int, default=43, help="per-cell cap for validation")
     ap.add_argument("--out", default=str(OUT_DEFAULT))
     a = ap.parse_args()
+    if a.cap <= 0:
+        ap.error("--cap must be a positive integer")
+    if a.val_cap < 0:
+        ap.error("--val-cap must be non-negative")
     for cls in ("MP", "Other"):
         SCHEME[cls]["cap"] = a.cap
 
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     t = pd.read_csv(SRC)
-    t["cls"] = classify(t)
+    t["class"] = classify(t)
     print(f"[1] {len(t):,} spectra / {t.uid.nunique():,} stars", flush=True)
 
     uids = np.array(sorted(t.uid.unique()))
@@ -101,10 +100,13 @@ def main() -> None:
     te = t[t.uid.isin(sets["test"])].reset_index(drop=True)
     tr.to_csv(out / "train.csv", index=False)
     va.to_csv(out / "val.csv", index=False)
-    te.to_csv(out / "test_full.csv", index=False)
+    te.to_csv(out / "test.csv", index=False)
 
     for nm, d in [("train", tr), ("val", va), ("test", te)]:
-        g = d.cls.value_counts(); tot = len(d)
+        g = d["class"].value_counts(); tot = len(d)
+        if tot == 0:
+            print(f"    {nm:5s}      0 rows", flush=True)
+            continue
         print(f"    {nm:5s} {tot:7,} rows | CEMP {g.get('CEMP',0):6,} ({100*g.get('CEMP',0)/tot:5.1f}%) "
               f"MP {g.get('MP',0):6,} ({100*g.get('MP',0)/tot:5.1f}%) "
               f"Other {g.get('Other',0):7,} ({100*g.get('Other',0)/tot:5.1f}%)", flush=True)

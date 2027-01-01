@@ -3,13 +3,13 @@
 """Build EGP inputs and compute EGP for final CEMPs and training CEMPs.
 
 Single-script EGP workflow:
-  1. select the 126,265 reliable final CEMP sources (representative obsid
+  1. select the reliable final CEMP sources (representative obsid
      from sources_uid)
   2. select the training CEMP sample (highest-S/N observation per uid)
-  3. resolve source_path / z / snrg by scanning the stream prediction parts
+  3. resolve source_path / z / snrg from the merged DR12 prediction table
   4. compute Placco et al. (2011) EGP:
          -2.5 log10( integral(4200-4400 A) / integral(4425-4520 A) )
-     after D9_L2 preprocessing (rest frame, cubic resampling onto the
+     after preprocessing (rest frame, cubic resampling onto the
      3900-8800 A grid, whole-spectrum RMS normalization); no continuum
      fitting and no clipping
   5. write one combined table rep_egp.csv with a `sample` column
@@ -19,23 +19,29 @@ Output columns:
   sample, uid, obsid, source_path, z, snrg, EGP, EGP_status
 """
 from __future__ import annotations
-import os
 
 import argparse
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from astropy.io import fits
-from scipy.interpolate import interp1d
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import (  # noqa: E402
+    DATASET_DIR,
+    EGP_DIR,
+    MERGED_DIR,
+    MERGED_UID_DIR,
+    UNCERTAINTY_DIR,
 )
-DEFAULT_OUT = SEARCH_ROOT / "egp/rep_egp.csv"
+from utils import preprocess_spectrum_file  # noqa: E402
+
+DEFAULT_OUT = EGP_DIR / "rep_egp.csv"
 
 WAVELENGTH_SCOPE = (3900, 8800)
 TARGET_WAVELENGTHS = np.arange(WAVELENGTH_SCOPE[0], WAVELENGTH_SCOPE[1] + 1, 1)
@@ -55,49 +61,11 @@ def get_egp(flux: np.ndarray) -> float:
 
 
 def preprocess_and_egp(spectrum_path: Path, z: float):
-    """D9_L2 preprocessing + Placco EGP (no continuum fitting or clipping)."""
-    try:
-        with fits.open(spectrum_path, memmap=False) as hdul:
-            data = hdul[1].data
-            wavelength = np.asarray(data["WAVELENGTH"], dtype=np.float64).ravel()
-            flux = np.asarray(data["FLUX"], dtype=np.float64).ravel()
-    except Exception:
-        return None, "fits_read_error"
-    if not np.isfinite(z) or z <= -1.0:
-        return None, "invalid_z"
-
-    finite = np.isfinite(wavelength) & np.isfinite(flux) & (wavelength > 0)
-    wavelength_rest = wavelength[finite] / (1.0 + float(z))
-    flux = flux[finite]
-    if wavelength_rest.size < 4:
-        return None, "too_few_points"
-    order = np.argsort(wavelength_rest)
-    wavelength_rest = wavelength_rest[order]
-    flux = flux[order]
-    wavelength_rest, uidx = np.unique(wavelength_rest, return_index=True)
-    flux = flux[uidx]
-
-    mask = ((wavelength_rest >= WAVELENGTH_SCOPE[0])
-            & (wavelength_rest <= WAVELENGTH_SCOPE[1]))
-    wavelength_rest = wavelength_rest[mask]
-    flux = flux[mask]
-    if wavelength_rest.size < 4:
-        return None, "too_few_points_in_scope"
-    try:
-        interp = interp1d(
-            wavelength_rest, flux, kind="cubic",
-            bounds_error=False, fill_value=(flux[0], flux[-1]),
-        )
-        fint = np.asarray(interp(TARGET_WAVELENGTHS), dtype=np.float64)
-    except Exception:
-        return None, "interp_error"
-    if not np.all(np.isfinite(fint)):
-        return None, "non_finite"
-    rms = float(np.sqrt(np.mean(fint * fint)))
-    if not np.isfinite(rms) or rms <= 0:
-        return None, "bad_rms"
-
-    egp = get_egp(fint / rms)
+    """Preprocessing plus Placco EGP (no continuum fitting or clipping)."""
+    flux, reason = preprocess_spectrum_file(spectrum_path, z)
+    if flux is None:
+        return None, reason
+    egp = get_egp(np.asarray(flux, dtype=np.float64))
     if not np.isfinite(egp):
         return None, "egp_non_finite"
     return egp, "success"
@@ -105,11 +73,11 @@ def preprocess_and_egp(spectrum_path: Path, z: float):
 
 def build_manifest() -> pd.DataFrame:
     final = pd.read_csv(
-        SEARCH_ROOT / "uncertainty/p_cemp_final_m1.csv.gz",
+        UNCERTAINTY_DIR / "p_cemp.csv.gz",
         usecols=["uid"], dtype={"uid": str},
     )
     sources = pd.read_csv(
-        SEARCH_ROOT / "merged_uid/sources_uid.csv.gz",
+        MERGED_UID_DIR / "sources_uid.csv.gz",
         usecols=["uid", "rep_obsid"], dtype={"uid": str},
     )
     final = final.merge(sources, on="uid", how="left")
@@ -119,7 +87,7 @@ def build_manifest() -> pd.DataFrame:
     final["sample"] = "final"
 
     train = pd.read_csv(
-        SEARCH_ROOT / "dataset/ds_D9_L2/new_dataset_train_y.csv",
+        DATASET_DIR / "train_y.csv",
         usecols=["obsid", "uid", "class"],
     )
     train = train[train["class"] == "CEMP"][["uid", "obsid"]].copy()
@@ -131,24 +99,24 @@ def build_manifest() -> pd.DataFrame:
           f"target_obsids={len(target_obsids)}", flush=True)
 
     rows = []
-    stream_dir = SEARCH_ROOT / "stream"
-    files = [p for p in sorted(stream_dir.glob("*.csv.gz"))
-             if not p.name.endswith("_failed.csv.gz")]
-    for i, path in enumerate(files, 1):
-        for chunk in pd.read_csv(
-            path, chunksize=200000,
-            usecols=["obsid", "source_path", "z", "snrg"],
-            dtype={"obsid": "int64"},
-        ):
-            hit = chunk[chunk["obsid"].isin(target_obsids)]
-            if len(hit):
-                rows.append(hit)
-        if i % 100 == 0:
-            print(f"scanned {i}/{len(files)} files, "
-                  f"hits={sum(len(x) for x in rows)}", flush=True)
+    merged_path = MERGED_DIR / "dr12_predictions.csv.gz"
+    if not merged_path.is_file():
+        raise SystemExit(f"merged prediction table not found: {merged_path}")
+    for chunk in pd.read_csv(
+        merged_path,
+        chunksize=200000,
+        usecols=["obsid", "source_path", "z", "snrg"],
+        dtype={"obsid": "int64"},
+    ):
+        hit = chunk[chunk["obsid"].isin(target_obsids)]
+        if len(hit):
+            rows.append(hit)
 
-    matched = pd.concat(rows, ignore_index=True).drop_duplicates("obsid")
-    print(f"matched stream rows: {len(matched)}", flush=True)
+    if rows:
+        matched = pd.concat(rows, ignore_index=True).drop_duplicates("obsid")
+    else:
+        matched = pd.DataFrame(columns=["obsid", "source_path", "z", "snrg"])
+    print(f"matched merged rows: {len(matched)}", flush=True)
 
     final_out = final.merge(matched, on="obsid", how="left")
     train_out = train.merge(matched, on="obsid", how="left")

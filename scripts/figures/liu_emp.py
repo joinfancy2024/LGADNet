@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Liu et al. (2026) comparison: CEMP and EMP [Fe/H], [C/Fe] 1x4 figure.
+"""Liu et al. (2026) comparison: CEMP and EMP [Fe/H], [C/Fe] four-panel figure.
 
 Color indicates agreement with Liu+2026:
   CEMP panels: this work classifies the source as CEMP.
   EMP panels : this work predicts [Fe/H] < -3.
-The input files are the D9_L2 candidate-A comparison tables.
+The input is the preprocessed comparison table.
 """
-import os
-from pathlib import Path
 import argparse
+import sys
+from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
@@ -18,13 +18,13 @@ from matplotlib.lines import Line2D
 import numpy as np
 import pandas as pd
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
-DEFAULT_SRC = SEARCH_ROOT / "liu_compare/liu_vs_ours_fate_D9L2.csv"
-DEFAULT_CEMP = SEARCH_ROOT / "liu_compare/cemp_uids_D9L2.csv"
-DEFAULT_OUT = SEARCH_ROOT / "figures"
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import FIGURES_DIR, LIU_COMPARE_DIR  # noqa: E402
+
+DEFAULT_SRC = LIU_COMPARE_DIR / "liu_vs_ours_fate.csv"
+DEFAULT_OUT = FIGURES_DIR
 
 C_AGREE = "#2E6F9E"
 C_DIFF = "#B25A5A"
@@ -56,7 +56,6 @@ def draw_scatter(ax, x, y, agree):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", type=Path, default=DEFAULT_SRC)
-    ap.add_argument("--cemp-cat", type=Path, default=DEFAULT_CEMP)
     ap.add_argument("--outdir", type=Path, default=DEFAULT_OUT)
     args = ap.parse_args()
 
@@ -75,14 +74,13 @@ def main():
     })
 
     d = pd.read_csv(args.src)
-    cemp_uids = set(pd.read_csv(args.cemp_cat, usecols=["uid"]).uid)
     emp = d[d.FeH < -3].copy()
 
     specs = [
         (d, "FeH", "FE_H", r"$[{\rm Fe/H}]$", "CEMP [Fe/H]",
-         d.uid.isin(cemp_uids), [], False),
+         d.fate == "kept", [], False),
         (d, "CFe", "C_FE", r"$[{\rm C/Fe}]$", "CEMP [C/Fe]",
-         d.uid.isin(cemp_uids), [], False),
+         d.fate == "kept", [], False),
         (emp, "FeH", "FE_H", r"$[{\rm Fe/H}]$", "EMP [Fe/H]",
          emp.FE_H < -3, [], True),
         (emp, "CFe", "C_FE", r"$[{\rm C/Fe}]$", "EMP [C/Fe]",
@@ -134,7 +132,7 @@ def main():
                columnspacing=1.5)
 
     args.outdir.mkdir(parents=True, exist_ok=True)
-    out = args.outdir / "fig_liu_emp_compare.png"
+    out = args.outdir / "liu_emp_compare.png"
     fig.savefig(out, dpi=300, facecolor="white")
     fig.savefig(out.with_suffix(".pdf"), facecolor="white")
     print(out)

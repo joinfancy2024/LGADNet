@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""CH G-band absorption for low/high [C/Fe] groups in three parameter windows (paper Figure 5).
+"""CH G-band absorption for low/high [C/Fe] groups in three parameter windows.
 
-Stacks the continuum-normalized LAMOST spectra of the low- and high-[C/Fe] tails of
+Stacks the RMS-normalized LAMOST spectra of the low- and high-[C/Fe] tails of
 three atmospheric-parameter windows and compares their median CH G-band profiles.
-The three panels use the same parameter windows as the paper figure, and the shaded
+The three panels use three atmospheric-parameter windows, and the shaded
 bands mark the CH G-band integration interval and the reference interval of the EGP
 index.
 
-Input : search_A_D9L2/egp/rep_egp.csv (sample == "final")
-Output: <prefix>.pdf / <prefix>.png, prefix defaulting to the figure name used in the paper.
+Input : outputs/egp/rep_egp.csv (sample == "final")
+Output: outputs/figures/<prefix>.pdf / <prefix>.png
 """
 
 from __future__ import annotations
-import os
 
 import argparse
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -25,20 +25,17 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from astropy.io import fits
-from scipy.interpolate import interp1d
 
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import EGP_DIR, FIGURES_DIR, UNCERTAINTY_DIR  # noqa: E402
+from utils import preprocess_spectrum_file  # noqa: E402
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
-DEFAULT_CATALOG_CSV = SEARCH_ROOT / "uncertainty/p_cemp_final_m1.csv.gz"
-DEFAULT_INPUT_CSV = SEARCH_ROOT / "egp/rep_egp.csv"
-DEFAULT_OUTPUT_DIR = Path(os.environ.get(
-    "LGADNET_FIGURE_DIR", SEARCH_ROOT / "figures",
-))
-DEFAULT_PREFIX = "ch_gband_cfe_low_high_three_intervals_1x3_clean_notitle"
+DEFAULT_CATALOG_CSV = UNCERTAINTY_DIR / "p_cemp.csv.gz"
+DEFAULT_INPUT_CSV = EGP_DIR / "rep_egp.csv"
+DEFAULT_OUTPUT_DIR = FIGURES_DIR
+DEFAULT_PREFIX = "ch_gband_profiles"
 
 WAVELENGTH_SCOPE = (3900, 8800)
 TARGET_WAVELENGTHS = np.arange(WAVELENGTH_SCOPE[0], WAVELENGTH_SCOPE[1] + 1, 1, dtype=float)
@@ -83,8 +80,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def load_input(catalog_path: Path, input_path: Path) -> pd.DataFrame:
-    catalog = pd.read_csv(catalog_path)
-    rep = pd.read_csv(input_path)
+    catalog = pd.read_csv(catalog_path, dtype={"uid": str})
+    rep = pd.read_csv(input_path, dtype={"uid": str})
     if "sample" in rep.columns:
         rep = rep[rep["sample"] == "final"].copy()
     df = catalog.merge(rep[["uid", "obsid", "source_path", "z", "snrg"]],
@@ -95,58 +92,6 @@ def load_input(catalog_path: Path, input_path: Path) -> pd.DataFrame:
     for column in ["TEFF", "LOGG", "FE_H", "C_FE", "z", "snrg"]:
         df[column] = pd.to_numeric(df[column], errors="coerce")
     return df.dropna(subset=["TEFF", "LOGG", "FE_H", "C_FE", "z"]).copy()
-
-
-def preprocess_spectrum(path: Path, z: float) -> np.ndarray | None:
-    try:
-        with fits.open(path, memmap=False) as hdul:
-            data = hdul[1].data
-            wavelength = np.asarray(data["WAVELENGTH"], dtype=float)
-            flux = np.asarray(data["FLUX"], dtype=float)
-    except Exception:
-        return None
-
-    finite_mask = np.isfinite(wavelength) & np.isfinite(flux)
-    if finite_mask.sum() < 2 or not np.isfinite(z) or z <= -1:
-        return None
-
-    wavelength = wavelength[finite_mask] / (1.0 + z)
-    flux = flux[finite_mask]
-    order = np.argsort(wavelength)
-    wavelength = wavelength[order]
-    flux = flux[order]
-    wavelength, unique_index = np.unique(wavelength, return_index=True)
-    flux = flux[unique_index]
-
-    if wavelength.size < 4:
-        return None
-    if wavelength.min() > WAVELENGTH_SCOPE[0] or wavelength.max() < WAVELENGTH_SCOPE[1]:
-        return None
-
-    scope_mask = (wavelength >= WAVELENGTH_SCOPE[0]) & (wavelength <= WAVELENGTH_SCOPE[1])
-    wavelength = wavelength[scope_mask]
-    flux = flux[scope_mask]
-    if wavelength.size < 4:
-        return None
-
-    try:
-        interpolator = interp1d(
-            wavelength,
-            flux,
-            kind="cubic",
-            bounds_error=False,
-            fill_value=(flux[0], flux[-1]),
-        )
-        flux_interpolated = np.asarray(interpolator(TARGET_WAVELENGTHS), dtype=float)
-    except Exception:
-        return None
-
-    if not np.all(np.isfinite(flux_interpolated)):
-        return None
-    rms = float(np.sqrt(np.mean(flux_interpolated * flux_interpolated)))
-    if not np.isfinite(rms) or rms <= 0:
-        return None
-    return flux_interpolated / rms
 
 
 def select_window(df: pd.DataFrame, window: dict) -> pd.DataFrame:
@@ -169,10 +114,12 @@ def stack_group(group: pd.DataFrame, plot_mask: np.ndarray) -> tuple[np.ndarray,
     fluxes: list[np.ndarray] = []
     used_rows: list[pd.Series] = []
     for _, row in group.iterrows():
-        normalized = preprocess_spectrum(Path(row["fits_source_path"]), float(row["z"]))
+        normalized, _ = preprocess_spectrum_file(
+            row["fits_source_path"], float(row["z"])
+        )
         if normalized is None:
             continue
-        fluxes.append(normalized[plot_mask])
+        fluxes.append(np.asarray(normalized, dtype=float)[plot_mask])
         used_rows.append(row)
 
     if not fluxes:

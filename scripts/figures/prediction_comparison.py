@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Independent-test-set performance figure for the final candidate A model.
+"""Independent-test-set performance figure for the final model.
 
 Four parameter panels: log g, Teff, [C/Fe], and [Fe/H].  Styling follows scripts/utils.py: Times New Roman, inward ticks with top/right
 ticks, percentile-based axis limits, y=x dash-dotted line, green dashed
 +/-3 sigma lines, and a wheat statistics box giving bias, MAE and RMSE.
-Panels carry no (a)/(b) letters, as in the GALAH comparison figure (Fig. 4).
 
-Input:  globalnorm_exp/out_S7_shared_only_L2/
-        S7_shared_only_L2_test_predictions_mean_top3.npz
-Output: prediction_comparison_test.pdf / .png
+Input:  outputs/evaluation/test_predictions_mean_top3.npz
+Output: outputs/figures/prediction_comparison_test.pdf / .png
 """
 
 from __future__ import annotations
-import os
 
 import argparse
 import sys
@@ -24,19 +21,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SCRIPTS_ROOT))
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import EVALUATION_DIR, FIGURES_DIR  # noqa: E402
 from utils import apply_style, diagonal_panel, density_colorbar  # noqa: E402
 
-DEFAULT_NPZ = (
-    LGADNET_ROOT / "globalnorm_exp" / "out_S7_shared_only_L2"
-    / "S7_shared_only_L2_test_predictions_mean_top3.npz"
-)
-DEFAULT_OUT = Path(os.environ.get("LGADNET_FIGURE_DIR", SEARCH_ROOT / "figures"))
+DEFAULT_NPZ = EVALUATION_DIR / "test_predictions_mean_top3.npz"
+DEFAULT_OUT = FIGURES_DIR
 
 PARAM_LABELS = [r"$\log g$", r"$T_{\mathrm{eff}}$", "[C/Fe]", "[Fe/H]"]
 PARAM_UNITS = ["dex", "K", "dex", "dex"]
@@ -71,6 +63,8 @@ def main() -> int:
         stats.append(draw_scatter(axes[k], lab[:, k], pred[:, k], k))
 
     density_colorbar(fig, axes)
+
+    a.outdir.mkdir(parents=True, exist_ok=True)
 
     out_pdf = a.outdir / "prediction_comparison_test.pdf"
     fig.savefig(out_pdf)

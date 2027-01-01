@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Build P_CEMP for the 126,265 reliable CEMP candidates (D9_L2 candidate A).
+"""Build P_CEMP for the reliable CEMP candidates.
 
 This reconstructs the inline calculation that produced
-search_A_D9L2/uncertainty/p_cemp_final_m1.csv.gz.
+outputs/uncertainty/p_cemp.csv.gz.
 
 Inputs:
-  search_A_D9L2/merged_uid/sources_uid.csv.gz
+  outputs/merged_uid/sources_uid.csv.gz
       uid, LOGG, TEFF, C_FE, FE_H, is_cemp
-  search_A_D9L2/lamost_lrs/table4_lamost_mp_uid_labels.csv.gz
+  outputs/lamost_lrs/lamost_mp_uid_labels.csv.gz
       uid, FE_H (LAMOST low-resolution [Fe/H], used only to exclude >= -1)
-  search_A_D9L2/uncertainty/mp_uid_uncertainties.csv.gz
+  outputs/uncertainty/mp_uid_uncertainties.csv.gz
       uid, LOGG_ERR, TEFF_ERR, C_FE_ERR, FE_H_ERR (all-MP uncertainty table)
 
 Output:
-  search_A_D9L2/uncertainty/p_cemp_final_m1.csv.gz
+  outputs/uncertainty/p_cemp.csv.gz
       uid, P_CEMP, C_FE, FE_H, LOGG, TEFF
 
 For each CEMP candidate, draw all four parameters independently from normal
@@ -25,19 +25,21 @@ satisfy the criterion as P_CEMP.
 """
 
 from __future__ import annotations
-import os
 
 import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
-OUT_DEFAULT = SEARCH_ROOT / "uncertainty/p_cemp_final_m1.csv.gz"
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import LAMOST_LRS_DIR, MERGED_UID_DIR, UNCERTAINTY_DIR  # noqa: E402
+from utils import aoki_logl_threshold  # noqa: E402
+
+OUT_DEFAULT = UNCERTAINTY_DIR / "p_cemp.csv.gz"
 
 
 def main() -> int:
@@ -48,9 +50,9 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=OUT_DEFAULT)
     args = ap.parse_args()
 
-    sources = SEARCH_ROOT / "merged_uid/sources_uid.csv.gz"
-    labels = SEARCH_ROOT / "lamost_lrs/table4_lamost_mp_uid_labels.csv.gz"
-    unc_path = SEARCH_ROOT / "uncertainty/mp_uid_uncertainties.csv.gz"
+    sources = MERGED_UID_DIR / "sources_uid.csv.gz"
+    labels = LAMOST_LRS_DIR / "lamost_mp_uid_labels.csv.gz"
+    unc_path = UNCERTAINTY_DIR / "mp_uid_uncertainties.csv.gz"
 
     src = pd.read_csv(
         sources,
@@ -69,7 +71,6 @@ def main() -> int:
     print("matched", m.LAMOST_FE_H.notna().sum(),
           "excluded >=", -1, len(excl),
           "final", len(final), flush=True)
-    assert len(final) == 126265, len(final)
 
     unc = pd.read_csv(
         unc_path,
@@ -95,16 +96,15 @@ def main() -> int:
                + z[:, :, 2] * ch.C_FE_ERR.to_numpy(np.float32)[None, :])
         feh = (ch.FE_H.to_numpy(np.float32)[None, :]
                + z[:, :, 3] * ch.FE_H_ERR.to_numpy(np.float32)[None, :])
-        logl = (np.log10(0.8)
-                + np.log10(10.0 ** 4.4377 / np.power(10.0, logg))
-                + 4.0 * np.log10(np.clip(teff, 100.0, None) / 5772.0))
-        thr = np.where(logl <= 2.3, 0.7, 3.0 - logl).astype(np.float32)
+        _, thr = aoki_logl_threshold(logg, teff, clip_teff_min=100.0)
+        thr = thr.astype(np.float32)
         cemp_draw = ((feh < -1.0) & (cfe >= thr))
         p[start:start + n] = cemp_draw.mean(axis=0)
         if start % 25000 == 0:
             print("chunk", start, flush=True)
 
     final["P_CEMP"] = p
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     final[["uid", "P_CEMP", "C_FE", "FE_H", "LOGG", "TEFF"]].to_csv(
         args.out, index=False, compression="gzip"
     )

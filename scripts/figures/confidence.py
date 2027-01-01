@@ -12,8 +12,8 @@ confidence thresholds P = 0.7 and 0.9.
 """
 
 from __future__ import annotations
-import os
 
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -22,19 +22,20 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
-OUT = Path(os.environ.get("LGADNET_FIGURE_DIR", SEARCH_ROOT / "figures"))
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import FIGURES_DIR, UNCERTAINTY_DIR  # noqa: E402
+
+OUT = FIGURES_DIR
 
 HIGH, MID, LOW = "#123a5c", "#2f6f8f", "#b8862b"
 
 
 def main() -> int:
     p = pd.read_csv(
-        SEARCH_ROOT / "uncertainty/p_cemp_final_m1.csv.gz",
-        usecols=["uid", "P_CEMP", "C_FE", "FE_H", "LOGG", "TEFF"],
+        UNCERTAINTY_DIR / "p_cemp.csv.gz",
+        usecols=["uid", "P_CEMP", "C_FE"],
     )
     fin = p.copy()
 
@@ -81,7 +82,7 @@ def main() -> int:
     )
 
     OUT.mkdir(parents=True, exist_ok=True)
-    out = OUT / "fig_test_pcemp.png"
+    out = OUT / "p_cemp_confidence.png"
     fig.savefig(out, dpi=200, bbox_inches="tight", facecolor="white")
     fig.savefig(out.with_suffix(".pdf"), bbox_inches="tight", facecolor="white")
     plt.close(fig)

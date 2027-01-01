@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Parameter-space density figure for the 126,265 reliable CEMP candidates.
+"""Parameter-space density figure for the reliable CEMP candidates.
 
-Reads search_A_D9L2/uncertainty/p_cemp_final_m1.csv.gz and draws the
+Reads outputs/uncertainty/p_cemp.csv.gz and draws the
 [Fe/H]-[C/Fe] abundance plane and the T_eff-log(L/L_sun) evolutionary-position
-panel with log-scaled hexbin density.  Luminosity uses the current criterion
-constants 4.4377 and 5772 K.
+panel with log-scaled hexbin density.
 """
 
 from __future__ import annotations
-import os
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -23,21 +22,20 @@ import numpy as np
 import pandas as pd
 from scipy.ndimage import gaussian_filter
 
-DEFAULT_MASS_SUN = 0.8
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
-STATS_DIR = SEARCH_ROOT / "figures/stats"
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import FIGURES_DIR, UNCERTAINTY_DIR  # noqa: E402
+from utils import aoki_logl_threshold  # noqa: E402
+
+STATS_DIR = FIGURES_DIR / "stats"
 
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--in-csv", type=Path,
-                   default=SEARCH_ROOT / "uncertainty/p_cemp_final_m1.csv.gz")
-    p.add_argument("--outdir", type=Path,
-                   default=Path(os.environ.get(
-                       "LGADNET_FIGURE_DIR", SEARCH_ROOT / "figures")))
+                   default=UNCERTAINTY_DIR / "p_cemp.csv.gz")
+    p.add_argument("--outdir", type=Path, default=FIGURES_DIR)
     return p.parse_args()
 
 
@@ -45,7 +43,7 @@ def kde_density_ordered(x, y, bins=256, sigma=2.0):
     """Grid-based Gaussian-smoothed density for ordered density-scatter plotting.
 
     A fine 2-D histogram is smoothed with a Gaussian kernel; evaluating
-    scipy.stats.gaussian_kde directly at 126k points would be O(N^2).
+    scipy.stats.gaussian_kde directly on large samples would be impractical.
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
@@ -72,11 +70,7 @@ def main() -> int:
     feh = work["FE_H"].to_numpy(float)
     cfe = work["C_FE"].to_numpy(float)
 
-    logll = (
-        np.log10(DEFAULT_MASS_SUN)
-        + np.log10(10 ** 4.4377 / 10 ** logg)
-        + 4.0 * np.log10(np.clip(teff, 100.0, None) / 5772.0)
-    )
+    logll, _ = aoki_logl_threshold(logg, teff, clip_teff_min=100.0)
 
     plt.rcParams.update({
         "font.family": "serif", "font.size": 20,

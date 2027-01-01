@@ -4,27 +4,25 @@
 plane, with the cell edges of data/build_split.py overlaid.
 
 Inputs:
-  labels/spectrum_labels_usable.csv
-  split_v2/train.csv
+  outputs/labels/spectrum_labels_usable.csv
+  outputs/split/train.csv
 Output:
-  bins_plane_before_after.pdf / .png (LGADNET_FIGURE_DIR, default SEARCH_ROOT/figures)
+  outputs/figures/bins_plane_before_after.pdf / .png
 """
-import os
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = SCRIPTS_ROOT / "data"
-sys.path.insert(0, str(SCRIPTS_ROOT))
-sys.path.insert(0, str(DATA_DIR))
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+if str(DATA_DIR) not in sys.path:
+    sys.path.insert(0, str(DATA_DIR))
 from build_split import SCHEME  # noqa: E402
+from config import FIGURES_DIR, LABELS_DIR, SPLIT_DIR  # noqa: E402
 from utils import classify  # noqa: E402
 
 import matplotlib
@@ -32,12 +30,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-ROOT = LGADNET_ROOT
-DEFAULT_FIGURE_DIR = Path(os.environ.get(
-    "LGADNET_FIGURE_DIR",
-    SEARCH_ROOT / "figures",
-))
-OUTDIR = Path(os.environ.get("OUTDIR", DEFAULT_FIGURE_DIR))
+OUTDIR = FIGURES_DIR
 plt.rcParams.update({
     "font.family": "serif", "font.serif": ["Times New Roman"],
     "mathtext.fontset": "custom", "mathtext.rm": "Times New Roman",
@@ -49,9 +42,10 @@ plt.rcParams.update({
 
 
 def main() -> None:
-    t = pd.read_csv(ROOT / "labels/spectrum_labels_usable.csv")
+    t = pd.read_csv(LABELS_DIR / "spectrum_labels_usable.csv")
     t["cls"] = classify(t)
-    tr = pd.read_csv(ROOT / "split_v2/train.csv")
+    tr = pd.read_csv(SPLIT_DIR / "train.csv")
+    tr["cls"] = classify(tr)
 
     uids = np.array(sorted(t.uid.unique()))
     n = len(uids)
@@ -118,6 +112,7 @@ def main() -> None:
 
     fig.subplots_adjust(left=0.105, right=0.985, bottom=0.165,
                         top=0.832, wspace=0.06)
+    OUTDIR.mkdir(parents=True, exist_ok=True)
     out = OUTDIR / "bins_plane_before_after.pdf"
     fig.savefig(out)
     fig.savefig(out.with_suffix(".png"), dpi=150)

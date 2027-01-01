@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Train the final LGADNet model and its two architecture ablations.
 
-Model used for candidate A:
+Model:
   - CNN stem + four ResNet1DBlockSimple stages
   - Transformer with orig_pre feature gate
   - shared_only head (avg+max pooling -> shared MLP -> 4 parameters)
@@ -42,15 +42,17 @@ from sklearn.metrics import (
 )
 from torch.utils.data import DataLoader, Dataset
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
-DEFAULT_DATA_DIR = SEARCH_ROOT / "dataset/ds_D9_L2"
-DEFAULT_OUT_DIR = SEARCH_ROOT / "training_runs"
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import DATASET_DIR, TRAINING_RUNS_DIR  # noqa: E402
+from utils import aoki_logl_threshold  # noqa: E402
+
+DEFAULT_DATA_DIR = DATASET_DIR
+DEFAULT_OUT_DIR = TRAINING_RUNS_DIR
 
 CONFIG = {
-    "experiment_name": "S7_shared_only_L2",
+    "experiment_name": "shared_only",
     "arch": "lgadnet",
     "data_dir": str(DEFAULT_DATA_DIR),
     "num_label": 4,
@@ -69,14 +71,7 @@ CONFIG = {
     "seed": 2024,
     "log_to_console": True,
     "work_dir": str(DEFAULT_OUT_DIR),
-    "gate_mode": "orig_pre",
-    "head": "shared_only",
-    "sched": "plateau",
     "loss": "search_huber",
-    "select_metric": "loss",
-    "use_snr": False,
-    "hetero": False,
-    "snr_huber": False,
     "gamma": 0.5,
     "plateau_patience": 10,
     "keep_top_k": 5,
@@ -283,12 +278,8 @@ def set_seed(seed):
 def compute_cemp_metrics(preds_orig, labels_orig) -> Dict[str, float]:
     p_logg, p_teff, p_cfe, p_feh = preds_orig[:, 0], preds_orig[:, 1], preds_orig[:, 2], preds_orig[:, 3]
     t_logg, t_teff, t_cfe, t_feh = labels_orig[:, 0], labels_orig[:, 1], labels_orig[:, 2], labels_orig[:, 3]
-    p_logl = (np.log10(0.8) + np.log10(10 ** 4.4377 / 10 ** p_logg)
-              + 4.0 * np.log10(np.clip(p_teff, 100.0, None) / 5772.0))
-    t_logl = (np.log10(0.8) + np.log10(10 ** 4.4377 / 10 ** t_logg)
-              + 4.0 * np.log10(np.clip(t_teff, 100.0, None) / 5772.0))
-    p_thresh = np.where(p_logl <= 2.3, 0.7, 3.0 - p_logl)
-    t_thresh = np.where(t_logl <= 2.3, 0.7, 3.0 - t_logl)
+    _, p_thresh = aoki_logl_threshold(p_logg, p_teff)
+    _, t_thresh = aoki_logl_threshold(t_logg, t_teff)
     p_cemp = ((p_feh < -1.0) & (p_cfe >= p_thresh)).astype(int)
     t_cemp = ((t_feh < -1.0) & (t_cfe >= t_thresh)).astype(int)
     c_f1 = float(f1_score(t_cemp, p_cemp, zero_division=0))
@@ -365,16 +356,30 @@ def parse_cli_args():
     return p.parse_args()
 
 
+def check_inputs(data_dir: Path) -> None:
+    required = ["LOGG", "TEFF", "C_FE", "FE_H"]
+    for split in ("train", "val", "test"):
+        feature = data_dir / f"{split}_x.npy"
+        label = data_dir / f"{split}_y.csv"
+        if not feature.is_file():
+            raise FileNotFoundError(feature)
+        if not label.is_file():
+            raise FileNotFoundError(label)
+        cols = pd.read_csv(label, nrows=0).columns
+        missing = [c for c in required if c not in cols]
+        if missing:
+            raise ValueError(f"{label}: missing columns {missing}")
+
+
 def main():
     args = parse_cli_args()
     cfg = CONFIG.copy()
     for key in ("arch", "experiment_name", "work_dir"):
-        value = getattr(args, key if key != "experiment_name" else "experiment_name")
+        value = getattr(args, key)
         if value is not None:
             cfg[key] = value
-    if args.experiment_name is None and cfg["experiment_name"] == "S7_shared_only_L2":
-        if args.arch is not None:
-            cfg["experiment_name"] = f"{cfg['arch']}_cap500_712"
+    if args.experiment_name is None and args.arch is not None and args.arch != "lgadnet":
+        cfg["experiment_name"] = f"shared_only_{args.arch}"
     if args.data_dir is not None:
         cfg["data_dir"] = args.data_dir
     for key in ("max_epochs", "batch_size", "lr", "weight_decay", "seed",
@@ -387,12 +392,13 @@ def main():
         cfg["task_weights"] = [float(x) for x in args.task_weights.split(",")]
 
     data_dir = Path(cfg["data_dir"])
-    cfg["train_feature_path"] = str(data_dir / "new_dataset_train_x.npy")
-    cfg["train_label_path"] = str(data_dir / "new_dataset_train_y.csv")
-    cfg["val_feature_path"] = str(data_dir / "new_dataset_val_x.npy")
-    cfg["val_label_path"] = str(data_dir / "new_dataset_val_y.csv")
-    cfg["test_feature_path"] = str(data_dir / "new_dataset_test_x.npy")
-    cfg["test_label_path"] = str(data_dir / "new_dataset_test_y.csv")
+    check_inputs(data_dir)
+    cfg["train_feature_path"] = str(data_dir / "train_x.npy")
+    cfg["train_label_path"] = str(data_dir / "train_y.csv")
+    cfg["val_feature_path"] = str(data_dir / "val_x.npy")
+    cfg["val_label_path"] = str(data_dir / "val_y.csv")
+    cfg["test_feature_path"] = str(data_dir / "test_x.npy")
+    cfg["test_label_path"] = str(data_dir / "test_y.csv")
 
     os.makedirs(cfg["work_dir"], exist_ok=True)
     logger = setup_logger(cfg["work_dir"], cfg["experiment_name"],

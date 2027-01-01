@@ -2,26 +2,32 @@
 # -*- coding: utf-8 -*-
 """Query LAMOST DR12 v1.0 LRS AFGK stellar parameters for MP sources by uid.
 
-MP set: D9_L2 candidate-A merged sources_uid with FE_H < -1 (is_mp).
+MP set: merged sources_uid with FE_H < -1 (is_mp).
 Only these candidate uids are sent to the LAMOST web query endpoint.
 """
 from __future__ import annotations
-import os
+import argparse
+import io
+import re
+import sys
+import time
 from pathlib import Path
-import io, re, time, argparse
-import pandas as pd, requests
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
+import pandas as pd
+import requests
+
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import LAMOST_LRS_DIR, MERGED_UID_DIR  # noqa: E402
+
 URL = "https://www.lamost.org/dr12/v1.0/table/stellar"
-OUTDIR = SEARCH_ROOT / "lamost_lrs"
+OUTDIR = LAMOST_LRS_DIR
 OUT = OUTDIR / "lamost_lrs_stellar_by_mp_uid.csv.gz"
 COLS = [
     "stellar.obsid", "stellar.uid", "stellar.ra", "stellar.dec",
     "stellar.teff", "stellar.logg", "stellar.feh", "stellar.snrg",
-    "stellar.class", "stellar.subclass",
+    "stellar.subclass",
 ]
 
 
@@ -31,9 +37,9 @@ def main():
     ap.add_argument("--sleep", type=float, default=0.05)
     args = ap.parse_args()
     OUTDIR.mkdir(parents=True, exist_ok=True)
-    src = pd.read_csv(SEARCH_ROOT / "merged_uid/sources_uid.csv.gz",
-                      usecols=["uid", "FE_H"], dtype={"uid": str})
-    uids = src.loc[src["FE_H"] < -1.0, "uid"].dropna().drop_duplicates().tolist()
+    src = pd.read_csv(MERGED_UID_DIR / "sources_uid.csv.gz",
+                      usecols=["uid", "is_mp"], dtype={"uid": str})
+    uids = src.loc[src["is_mp"].astype(bool), "uid"].dropna().drop_duplicates().tolist()
     print(f"MP candidate uids: {len(uids):,}", flush=True)
 
     sess = requests.Session()

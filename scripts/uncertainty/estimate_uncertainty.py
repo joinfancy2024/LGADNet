@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Compute uncertainty estimates for all MP candidate sources (D9_L2).
+"""Compute uncertainty estimates for all MP candidate sources.
 
 Single-script workflow with three internal stages:
   build      -> uncertainty/mp_obs_paths.csv.gz
@@ -9,16 +9,15 @@ Single-script workflow with three internal stages:
   all        -> run the three stages in order
 
 Uncertainty definition:
-  - seven checkpoints, grouped by seed:
-      s2024: ep025, ep021, ep013 (mean of 3)
-      s2025: ep028, ep018, ep013 (mean of 3)
-      s2026: ep017 (single checkpoint, intentional)
+  - nine checkpoints, grouped into three seeds with three checkpoints each:
+      seed1: mean of 3 checkpoints
+      seed2: mean of 3 checkpoints
+      seed3: mean of 3 checkpoints
   - per observation, compute one prediction per seed
   - per uid, each seed's predictions are S/N^2 weighted (snr clipped at 1)
   - per parameter, uncertainty = std across the three seed values (ddof=0)
 """
 from __future__ import annotations
-import os
 
 import argparse
 import gzip
@@ -31,44 +30,49 @@ import numpy as np
 import pandas as pd
 import torch
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_ROOT))
-from utils import PARAMS  # noqa: E402
-DEFAULT_OUTDIR = SEARCH_ROOT / "uncertainty"
+from config import (  # noqa: E402
+    MERGED_DIR,
+    MERGED_UID_DIR,
+    MODEL_WEIGHTS_DIR,
+    UNCERTAINTY_DIR,
+)
+from utils import PARAMS, preprocess_spectrum_file  # noqa: E402
 
-SOURCES = SEARCH_ROOT / "merged_uid/sources_uid.csv.gz"
-EPOCHS = SEARCH_ROOT / "merged_uid/epochs_uid.csv.gz"
-MERGED = SEARCH_ROOT / "merged/A_D9L2_dr12_predictions.csv.gz"
+DEFAULT_OUTDIR = UNCERTAINTY_DIR
+SOURCES = MERGED_UID_DIR / "sources_uid.csv.gz"
+EPOCHS = MERGED_UID_DIR / "epochs_uid.csv.gz"
+MERGED = MERGED_DIR / "dr12_predictions.csv.gz"
 STREAM_SCRIPT = SCRIPTS_ROOT / "inference/predict_shards.py"
 
-W_2024 = [
-    LGADNET_ROOT / "globalnorm_exp/out_S7_shared_only_L2/S7_shared_only_L2_ep025_v0.0740.pth",
-    LGADNET_ROOT / "globalnorm_exp/out_S7_shared_only_L2/S7_shared_only_L2_ep021_v0.0744.pth",
-    LGADNET_ROOT / "globalnorm_exp/out_S7_shared_only_L2/S7_shared_only_L2_ep013_v0.0758.pth",
+WEIGHTS_ROOT = MODEL_WEIGHTS_DIR / "uncertainty"
+W_SEED1 = [
+    WEIGHTS_ROOT / "seed1_1.pth",
+    WEIGHTS_ROOT / "seed1_2.pth",
+    WEIGHTS_ROOT / "seed1_3.pth",
 ]
-W_2025 = [
-    LGADNET_ROOT / "globalnorm_exp/out_A_shared_only_seed2025_L2/A_shared_only_seed2025_L2_ep028_v0.0745.pth",
-    LGADNET_ROOT / "globalnorm_exp/out_A_shared_only_seed2025_L2/A_shared_only_seed2025_L2_ep018_v0.0753.pth",
-    LGADNET_ROOT / "globalnorm_exp/out_A_shared_only_seed2025_L2/A_shared_only_seed2025_L2_ep013_v0.0764.pth",
+W_SEED2 = [
+    WEIGHTS_ROOT / "seed2_1.pth",
+    WEIGHTS_ROOT / "seed2_2.pth",
+    WEIGHTS_ROOT / "seed2_3.pth",
 ]
-W_2026 = [
-    LGADNET_ROOT / "globalnorm_exp/out_A_shared_only_seed2026_L2/A_shared_only_seed2026_L2_ep017_v0.0731.pth",
+W_SEED3 = [
+    WEIGHTS_ROOT / "seed3_1.pth",
+    WEIGHTS_ROOT / "seed3_2.pth",
+    WEIGHTS_ROOT / "seed3_3.pth",
 ]
-WEIGHTS = W_2024 + W_2025 + W_2026
-SEEDS = ["s2024", "s2025", "s2026"]
+WEIGHTS = W_SEED1 + W_SEED2 + W_SEED3
+SEEDS = ["seed1", "seed2", "seed3"]
 
 
 def load_stream_module():
     spec = importlib.util.spec_from_file_location(
-        "stream_d9l2_uncert", STREAM_SCRIPT
+        "stream_inference", STREAM_SCRIPT
     )
     sd = importlib.util.module_from_spec(spec)
-    sys.modules["stream_d9l2_uncert"] = sd
+    sys.modules["stream_inference"] = sd
     spec.loader.exec_module(sd)
     return sd
 
@@ -187,7 +191,7 @@ def predict_shard(
         meta = []
         fails = []
         for r in block.itertuples():
-            flux, reason = sd.d9_l2_from_fits(r.source_path, r.z)
+            flux, reason = preprocess_spectrum_file(r.source_path, r.z)
             if flux is None:
                 fails.append({"obsid": r.obsid, "uid": r.uid, "reason": reason})
             else:
@@ -201,8 +205,12 @@ def predict_shard(
                 for m, mu, sd_ in zip(models, means, stds):
                     o = m(x).cpu().numpy() * sd_[None, :] + mu[None, :]
                     outs.append(o)
-            # seed averages: 2024 mean of 0..2, 2025 mean 3..5, 2026 model 6
-            arrs = [np.mean(outs[0:3], axis=0), np.mean(outs[3:6], axis=0), outs[6]]
+            # seed averages over three checkpoints per seed
+            arrs = [
+                np.mean(outs[0:3], axis=0),
+                np.mean(outs[3:6], axis=0),
+                np.mean(outs[6:9], axis=0),
+            ]
             rows = []
             for j, (obsid, uid, snrg, path) in enumerate(meta):
                 d = {"obsid": obsid, "uid": uid, "snrg": snrg}

@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Streaming DR12 inference for candidate A, using D9_L2 preprocessing.
+"""Streaming DR12 inference using the shared spectral preprocessing.
 
-Candidate A = mean of three shared_only + orig_pre checkpoints:
-  ep025, ep021, ep013
+Predictions are the mean of three model checkpoints.
 
-D9_L2 preprocessing is copied from
-scripts/data/prepare_dataset.py:
+Preprocessing is shared through scripts/utils.py:
   raw FLUX -> rest wavelength -> interpolate 3900-8800 A (1 A grid)
   -> per-spectrum L2 direction normalization scaled to RMS=1
   (no SavGol, no polynomial continuum, no mean/std standardization).
 """
 from __future__ import annotations
-import os
 
 import argparse
+import csv
 import gzip
 import importlib.util
-import io
 import sys
 import time
 from pathlib import Path
@@ -26,49 +23,41 @@ import numpy as np
 import pandas as pd
 import torch
 from astropy.io import fits
-from scipy.interpolate import interp1d
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
-SPLIT = Path(os.environ.get(
-    "LGADNET_SPLIT_DIR", LGADNET_ROOT / "dr12_fits/split_all",
-))
-MANIFEST = Path(os.environ.get(
-    "LGADNET_MANIFEST_DIR", LGADNET_ROOT / "manifests",
-))
-OUT = SEARCH_ROOT / "stream"
-WL = np.arange(3900.0, 8801.0, 1.0)
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import FITS_DIR, MANIFEST_DIR, MODEL_WEIGHTS_DIR, STREAM_DIR  # noqa: E402
+
+OUT = STREAM_DIR
+DEFAULT_WEIGHTS_DIR = MODEL_WEIGHTS_DIR
 WEIGHTS = [
-    LGADNET_ROOT / "globalnorm_exp/out_S7_shared_only_L2/S7_shared_only_L2_ep025_v0.0740.pth",
-    LGADNET_ROOT / "globalnorm_exp/out_S7_shared_only_L2/S7_shared_only_L2_ep021_v0.0744.pth",
-    LGADNET_ROOT / "globalnorm_exp/out_S7_shared_only_L2/S7_shared_only_L2_ep013_v0.0758.pth",
+    DEFAULT_WEIGHTS_DIR / "model_1.pth",
+    DEFAULT_WEIGHTS_DIR / "model_2.pth",
+    DEFAULT_WEIGHTS_DIR / "model_3.pth",
 ]
 
 # Reuse shared metadata/classification definitions from scripts/utils.py.
 sys.path.insert(0, str(SCRIPTS_ROOT))
 import utils as predmeta  # noqa: E402
 
-# Reuse the candidate-A model definition from the clean training script.
+# Reuse the model definition from the training script.
 _spec2 = importlib.util.spec_from_file_location(
-    "candidate_a_model", SCRIPTS_ROOT / "training/train_model.py"
+    "predict_model", SCRIPTS_ROOT / "training/train_model.py"
 )
 sh = importlib.util.module_from_spec(_spec2)
-sys.modules["candidate_a_model"] = sh
+sys.modules["predict_model"] = sh
 _spec2.loader.exec_module(sh)
 
 
-def load_names(shard: str, part: int, part_size: int, manifest_dir: Path) -> list[str]:
-    part_file = manifest_dir / "parts" / f"{shard}_p{part:04d}.txt"
-    if part_file.exists():
-        return [n for n in part_file.read_text().split("\n") if n]
-    man = manifest_dir / f"{shard}.txt"
-    if not man.exists():
-        raise SystemExit(f"missing manifest {man}")
-    names = [n for n in man.read_text().split("\n") if n]
-    return names[part * part_size:(part + 1) * part_size]
+def load_names(part: int) -> list[str]:
+    mf = MANIFEST_DIR / f"part_{part:04d}.txt"
+    if not mf.is_file():
+        raise SystemExit(
+            f"missing manifest {mf}; run scripts/inference/build_manifests.py first"
+        )
+    return [line.strip() for line in mf.read_text().splitlines()
+            if line.strip()]
 
 
 def read_done(path: Path, cols: list[str], key: str) -> pd.DataFrame:
@@ -78,68 +67,24 @@ def read_done(path: Path, cols: list[str], key: str) -> pd.DataFrame:
         return pd.read_csv(path, usecols=lambda c: c in cols, dtype={key: str})
     except Exception as exc:
         print(f"  [warn] {path.name} read error ({type(exc).__name__}); using readable rows", flush=True)
-        good = []
-        with gzip.open(path, "rt") as fh:
-            header = fh.readline()
-            for line in fh:
-                if line.count(",") >= len(cols) - 1:
-                    good.append(line)
-        return pd.read_csv(io.StringIO(header + "".join(good)))
+        with gzip.open(path, "rt", newline="") as fh:
+            reader = csv.reader(fh)
+            try:
+                header = next(reader)
+            except StopIteration:
+                return pd.DataFrame(columns=cols)
+            ncol = len(header)
+            rows = [row for row in reader if len(row) == ncol]
+        return pd.DataFrame(rows, columns=header)
 
 
 def append_gz(path: Path, df: pd.DataFrame) -> None:
     if df.empty:
         return
+    has_header = path.exists() and path.stat().st_size > 0
     with gzip.open(path, "at", compresslevel=6, newline="") as fh:
-        df.to_csv(fh, header=not path.exists() or path.stat().st_size == 0, index=False)
+        df.to_csv(fh, header=not has_header, index=False)
         fh.flush()
-
-
-def _d9_l2_from_arrays(w: np.ndarray, f: np.ndarray, z: float) -> tuple[np.ndarray | None, str]:
-    """Apply the exact D9_L2 preprocessing to WAVELENGTH/FLUX arrays."""
-    if not np.isfinite(z) or z <= -1.0:
-        return None, "invalid_z"
-    finite = np.isfinite(w) & np.isfinite(f) & (w > 0)
-    wr = w[finite] / (1.0 + float(z))
-    ff = f[finite]
-    if wr.size < 4:
-        return None, "too_few_points"
-    order = np.argsort(wr)
-    wr = wr[order]
-    ff = ff[order]
-    uw, ui = np.unique(wr, return_index=True)
-    wr = wr[ui]
-    ff = ff[ui]
-    m = (wr >= WL[0]) & (wr <= WL[-1])
-    wr = wr[m]
-    ff = ff[m]
-    if wr.size < 4:
-        return None, "too_few_points_in_range"
-    try:
-        interp = interp1d(
-            wr, ff, kind="cubic", bounds_error=False, fill_value=(ff[0], ff[-1])
-        )
-        fi = np.asarray(interp(WL), dtype=np.float64)
-    except Exception:
-        return None, "interp_error"
-    if not np.all(np.isfinite(fi)):
-        return None, "non_finite"
-    rms = float(np.sqrt(np.mean(fi * fi)))
-    if not np.isfinite(rms) or rms <= 0:
-        return None, "bad_rms"
-    return (fi / rms).astype(np.float32), "success"
-
-
-def d9_l2_from_fits(path: str | Path, z: float) -> tuple[np.ndarray | None, str]:
-    """Compatibility wrapper; main() opens each FITS only once."""
-    try:
-        with fits.open(path, memmap=False) as h:
-            d = h[1].data
-            w = np.asarray(d["WAVELENGTH"], dtype=np.float64).ravel()
-            f = np.asarray(d["FLUX"], dtype=np.float64).ravel()
-    except Exception:
-        return None, "fits_read_error"
-    return _d9_l2_from_arrays(w, f, z)
 
 
 def load_ensemble(weight_paths: list[Path], device: torch.device):
@@ -171,30 +116,34 @@ def load_ensemble(weight_paths: list[Path], device: torch.device):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--shard", required=True)
     ap.add_argument("--part", type=int, required=True)
-    ap.add_argument("--part-size", type=int, default=10_000)
     ap.add_argument("--batch-size", type=int, default=256)
     ap.add_argument("--max-attempts", type=int, default=3)
     ap.add_argument("--retry-wait", type=float, default=2.0)
     ap.add_argument("--weights", nargs="+", type=Path, default=WEIGHTS)
     ap.add_argument("--device", default="cuda")
-    ap.add_argument("--split-dir", type=Path, default=SPLIT)
-    ap.add_argument("--manifest-dir", type=Path, default=MANIFEST)
     ap.add_argument("--out-dir", type=Path, default=OUT)
     ap.add_argument("--limit", type=int, default=0, help="smoke-test only: cap pending rows; 0=all")
     ap.add_argument("--overwrite", action="store_true")
     a = ap.parse_args()
+    if a.part < 0:
+        ap.error("--part must be >= 0")
+    if a.batch_size <= 0:
+        ap.error("--batch-size must be > 0")
+    if a.max_attempts <= 0:
+        ap.error("--max-attempts must be > 0")
+    if a.retry_wait < 0:
+        ap.error("--retry-wait must be >= 0")
 
     a.out_dir.mkdir(parents=True, exist_ok=True)
-    names = load_names(a.shard, a.part, a.part_size, a.manifest_dir)
+    names = load_names(a.part)
     if not names:
-        print(f"[skip] {a.shard} p{a.part:04d} empty", flush=True)
+        print(f"[skip] part {a.part:04d} empty", flush=True)
         return 0
     n_names = len(names)
 
-    out_path = a.out_dir / f"{a.shard}_p{a.part:04d}.csv.gz"
-    fail_path = a.out_dir / f"{a.shard}_p{a.part:04d}_failed.csv.gz"
+    out_path = a.out_dir / f"predictions_p{a.part:04d}.csv.gz"
+    fail_path = a.out_dir / f"predictions_p{a.part:04d}_failed.csv.gz"
     if a.overwrite:
         for p in (out_path, fail_path):
             p.unlink(missing_ok=True)
@@ -220,15 +169,17 @@ def main() -> int:
         pend = pend[:a.limit]
     if not pend:
         nfail = sum(1 for n in names if attempts.get(n, 0) >= a.max_attempts)
-        print(f"[done] {a.shard} p{a.part:04d}: success {len(done):,}, failed {nfail:,}", flush=True)
+        print(f"[done] part {a.part:04d}: success {len(done):,}, failed {nfail:,}", flush=True)
         return 0
 
     device = torch.device(a.device if torch.cuda.is_available() or a.device == "cpu" else "cpu")
+    if a.device != "cpu" and not torch.cuda.is_available():
+        print(f"[warn] requested device {a.device} unavailable; using cpu",
+              flush=True)
     models, means, stds = load_ensemble(a.weights, device)
-    shard_dir = a.split_dir / a.shard
     t0 = time.time()
     if done or attempts:
-        print(f"[resume] {a.shard} p{a.part:04d}: done {len(done):,}/{n_names:,}, pending {len(pend):,}", flush=True)
+        print(f"[resume] part {a.part:04d}: done {len(done):,}/{n_names:,}, pending {len(pend):,}", flush=True)
 
     round_no = 0
     while pend:
@@ -240,22 +191,31 @@ def main() -> int:
             block = pend[start:start + a.batch_size]
             flux_buf, meta_buf, fail_buf = [], [], []
             for name in block:
-                src = str(shard_dir / name)
+                src = str(FITS_DIR / name)
                 meta = {col: None for col in predmeta.META_COLUMNS}
-                meta.update({"shard": a.shard, "filename": name, "source_path": src})
+                meta.update({"shard": "all", "filename": name, "source_path": src})
                 try:
                     with fits.open(src, memmap=False) as hdul:
                         hdr = hdul[0].header
                         meta.update(predmeta.metadata_from_header(hdr, src))
                         hz = hdr.get("Z")
-                        z = float(hz) if hz is not None else 0.0
+                        if hz is None:
+                            fail_buf.append({**meta, "reason": "missing_z",
+                                             "attempt": attempts.get(name, 0) + 1})
+                            continue
+                        try:
+                            z = float(hz)
+                        except (TypeError, ValueError):
+                            fail_buf.append({**meta, "reason": "invalid_z_header",
+                                             "attempt": attempts.get(name, 0) + 1})
+                            continue
                         d = hdul[1].data
                         w = np.asarray(d["WAVELENGTH"], dtype=np.float64).ravel()
                         f = np.asarray(d["FLUX"], dtype=np.float64).ravel()
                 except Exception:
                     fail_buf.append({**meta, "reason": "fits_read_error", "attempt": attempts.get(name, 0) + 1})
                     continue
-                flux, reason = _d9_l2_from_arrays(w, f, z)
+                flux, reason = predmeta.preprocess_spectrum_arrays(w, f, z)
                 if flux is None:
                     fail_buf.append({**meta, "reason": reason, "attempt": attempts.get(name, 0) + 1})
                     continue
@@ -284,7 +244,7 @@ def main() -> int:
 
             el = time.time() - t0
             print(
-                f"  {a.shard} p{a.part:04d} round{round_no} +{len(block):,} "
+                f"  part {a.part:04d} round{round_no} +{len(block):,} "
                 f"(success {len(done):,}/{n_names:,}) {el:.0f}s "
                 f"{len(done)/max(el,1e-9):.1f}/s",
                 flush=True,
@@ -294,7 +254,7 @@ def main() -> int:
         pend = pending()
 
     nfail = sum(1 for n in names if attempts.get(n, 0) >= a.max_attempts)
-    print(f"[done] {a.shard} p{a.part:04d}: success {len(done):,}, failed {nfail:,}, elapsed {(time.time()-t0)/60:.1f} min", flush=True)
+    print(f"[done] part {a.part:04d}: success {len(done):,}, failed {nfail:,}, elapsed {(time.time()-t0)/60:.1f} min", flush=True)
     return 0
 
 

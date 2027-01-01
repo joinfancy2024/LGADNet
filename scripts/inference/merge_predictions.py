@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Merge all DR12 streaming prediction parts for candidate A on D9_L2.
+"""Merge all DR12 streaming prediction parts.
 
 No filtering, no deduplication: concatenate all successful data rows in
 sorted part order.  Files ending in ``_failed.csv.gz`` are excluded because
@@ -10,21 +10,25 @@ from __future__ import annotations
 
 import gzip
 import os
+import sys
 import time
 from pathlib import Path
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
-STREAM = SEARCH_ROOT / "stream"
-OUTDIR = SEARCH_ROOT / "merged"
-OUT = OUTDIR / "A_D9L2_dr12_predictions.csv.gz"
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import MERGED_DIR, STREAM_DIR  # noqa: E402
+
+STREAM = STREAM_DIR
+OUTDIR = MERGED_DIR
+OUT = OUTDIR / "dr12_predictions.csv.gz"
 SUMMARY = OUTDIR / "merge_summary.txt"
 CHUNK = 8 * 1024 * 1024
 
 
 def main() -> None:
+    if not STREAM.is_dir():
+        raise SystemExit(f"stream directory not found: {STREAM}")
     parts = sorted(
         p for p in STREAM.glob("*.csv.gz")
         if not p.name.endswith("_failed.csv.gz")

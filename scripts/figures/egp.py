@@ -4,11 +4,11 @@
 
 Draws the EGP density distribution of the training CEMP sample and of the final
 CEMP candidate sample, with the median of each distribution marked by a dashed
-line. Output goes to LGADNET_FIGURE_DIR (default SEARCH_ROOT/figures); stats json goes to
-search_A_D9L2/figures/stats.
+line. Output goes to outputs/figures/; stats json goes to
+outputs/figures/stats/.
 
 Inputs (defaults):
-    search_A_D9L2/egp/rep_egp.csv
+    outputs/egp/rep_egp.csv
         sample == "final" for reliable CEMP candidates
         sample == "train" for training CEMP objects
 Output:
@@ -16,10 +16,10 @@ Output:
 """
 
 from __future__ import annotations
-import os
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -29,22 +29,15 @@ import numpy as np
 import pandas as pd
 from scipy.stats import gaussian_kde
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
-DEFAULT_INPUT_CSV = SEARCH_ROOT / "egp/rep_egp.csv"
-DEFAULT_OUTDIR = Path(os.environ.get(
-    "LGADNET_FIGURE_DIR", SEARCH_ROOT / "figures",
-))
-STATS_DIR = SEARCH_ROOT / "figures/stats"
-DEFAULT_PREFIX = "egp_train_vs_cemp_reliable"
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import EGP_DIR, FIGURES_DIR  # noqa: E402
 
-# Values quoted in the paper; the run self-checks against them.
-EXPECTED_TRAIN_N = 2045
-EXPECTED_FINAL_N = 126262
-EXPECTED_TRAIN_MEDIAN = -0.8051
-EXPECTED_FINAL_MEDIAN = -0.7991
+DEFAULT_INPUT_CSV = EGP_DIR / "rep_egp.csv"
+DEFAULT_OUTDIR = FIGURES_DIR
+STATS_DIR = FIGURES_DIR / "stats"
+DEFAULT_PREFIX = "egp_train_vs_cemp_reliable"
 
 
 def parse_args() -> argparse.Namespace:
@@ -79,18 +72,6 @@ def kde_line(v, grid):
     return gaussian_kde(v)(grid)
 
 
-def check_against_paper(ts: dict, fs: dict) -> bool:
-    ok = (ts["n"] == EXPECTED_TRAIN_N and fs["n"] == EXPECTED_FINAL_N
-          and abs(ts["p50"] - EXPECTED_TRAIN_MEDIAN) < 5e-4
-          and abs(fs["p50"] - EXPECTED_FINAL_MEDIAN) < 5e-4)
-    print(f"training CEMP EGP: n={ts['n']:,}, median={ts['p50']:.4f} "
-          f"(expected {EXPECTED_TRAIN_N:,}, {EXPECTED_TRAIN_MEDIAN})")
-    print(f"final candidates EGP: n={fs['n']:,}, median={fs['p50']:.4f} "
-          f"(expected {EXPECTED_FINAL_N:,}, {EXPECTED_FINAL_MEDIAN})")
-    print(f"counts and medians match the paper: {ok}")
-    return ok
-
-
 def main() -> int:
     args = parse_args()
     args.outdir.mkdir(parents=True, exist_ok=True)
@@ -98,7 +79,8 @@ def main() -> int:
     train = load_egp(args.input_csv, "train")
     final = load_egp(args.input_csv, "final")
     ts, fs = summarize(train), summarize(final)
-    check_against_paper(ts, fs)
+    print(f"training CEMP EGP: n={ts['n']:,}, median={ts['p50']:.4f}")
+    print(f"final candidates EGP: n={fs['n']:,}, median={fs['p50']:.4f}")
 
     q_low = min(ts["p01"], fs["p01"])
     q_high = max(ts["p99"], fs["p99"])

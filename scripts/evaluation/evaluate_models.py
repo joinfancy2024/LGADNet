@@ -2,11 +2,11 @@
 # -*- coding: utf-8 -*-
 """Evaluate top-5 checkpoints and their means on the independent test set.
 
-Outputs the 9-row comparison tables used in the paper:
+Evaluates checkpoints under outputs/training_runs/ and writes the 9-row
+comparison tables to outputs/evaluation/:
 five individual checkpoints plus mean_top2, mean_top3, mean_top4 and mean_top5.
 """
 
-import os
 import glob
 import importlib.util
 import re
@@ -18,11 +18,11 @@ import pandas as pd
 import torch
 from sklearn.metrics import f1_score, precision_score, recall_score
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import DATASET_DIR, EVALUATION_DIR, TRAINING_RUNS_DIR  # noqa: E402
+from utils import aoki_logl_threshold  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
     "sh", SCRIPTS_ROOT / "training/train_model.py"
@@ -31,24 +31,27 @@ sh = importlib.util.module_from_spec(spec)
 sys.modules["sh"] = sh
 spec.loader.exec_module(sh)
 
-test = pd.read_csv(LGADNET_ROOT / "ds/ds_D9_L2/new_dataset_test_y.csv")
-t = test[["LOGG", "TEFF", "C_FE", "FE_H"]].values.astype(float)
-std = pd.read_csv(
-    LGADNET_ROOT / "ds/ds_D9_L2/new_dataset_train_y.csv",
-    usecols=["LOGG", "TEFF", "C_FE", "FE_H"],
-).values.astype(float).std(0)
-dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-x = np.load(LGADNET_ROOT / "ds/ds_D9_L2/new_dataset_test_x.npy", mmap_mode="r")
+t = None
+std = None
+dev = None
+x = None
+
+
+def load_data():
+    global t, std, dev, x
+    test = pd.read_csv(DATASET_DIR / "test_y.csv")
+    t = test[["LOGG", "TEFF", "C_FE", "FE_H"]].values.astype(float)
+    std = pd.read_csv(
+        DATASET_DIR / "train_y.csv",
+        usecols=["LOGG", "TEFF", "C_FE", "FE_H"],
+    ).values.astype(float).std(0)
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    x = np.load(DATASET_DIR / "test_x.npy", mmap_mode="r")
 
 
 def aoki(a):
     a = np.asarray(a, float)
-    logl = (
-        np.log10(0.8)
-        + np.log10(10 ** 4.4377 / 10 ** a[:, 0])
-        + 4 * np.log10(np.clip(a[:, 1], 100, None) / 5772.0)
-    )
-    thr = np.where(logl <= 2.3, 0.7, 3.0 - logl)
+    _, thr = aoki_logl_threshold(a[:, 0], a[:, 1], clip_teff_min=100.0)
     return (a[:, 3] < -1) & (a[:, 2] >= thr)
 
 
@@ -123,8 +126,8 @@ def metrics(p, ckpt, epoch, val_loss):
     }
 
 
-def eval_run(run, outname):
-    outdir = LGADNET_ROOT / f"globalnorm_exp/out_{run}"
+def eval_run(run: str, outname: str | None = None):
+    outdir = TRAINING_RUNS_DIR
     files = []
     for f in glob.glob(str(outdir / f"{run}_ep*.pth")):
         m = re.search(r"_ep(\d+)_v([0-9.]+)\.pth$", Path(f).name)
@@ -191,7 +194,10 @@ def eval_run(run, outname):
         )
 
     df = pd.DataFrame(rows)
-    out = LGADNET_ROOT / f"globalnorm_exp/{outname}"
+    if outname is None:
+        outname = f"results_{run}_9rows.csv"
+    out = EVALUATION_DIR / outname
+    out.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(out, index=False)
     print("saved", out, df.shape)
     cols = [
@@ -214,12 +220,12 @@ def eval_run(run, outname):
 
 
 if __name__ == "__main__":
-    eval_run("S7_shared_only_L2", "results_S7_shared_only_L2_9rows.csv")
-    eval_run(
-        "abl_nogate_D9L2_shared",
-        "results_abl_nogate_D9L2_shared_9rows.csv",
-    )
-    eval_run(
-        "abl_notrans_D9L2_shared",
-        "results_abl_notrans_D9L2_shared_9rows.csv",
-    )
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--run", required=True,
+                    help="training experiment name under outputs/training_runs/")
+    ap.add_argument("--outname", default=None)
+    a = ap.parse_args()
+    load_data()
+    eval_run(a.run, a.outname)

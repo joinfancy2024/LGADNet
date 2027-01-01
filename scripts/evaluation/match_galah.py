@@ -1,30 +1,40 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Match candidate-A D9_L2 sources to GALAH DR4 within 3 arcsec.
+"""Match preprocessed sources to GALAH DR4 within 3 arcsec.
 
 The match uses spherical coordinates (unit vectors + cKDTree chord distance),
 keeps the nearest LAMOST source for each GALAH object, and excludes sources
 whose obsid belongs to the training or validation split.
 
 Input:
-  search_A_D9L2/merged_uid/sources_uid.csv.gz
-  galah_validation/galah_dr4_sample.csv.gz
-  labels/spectrum_labels_usable.csv
-  ds/ds_v2/new_dataset_{train,val}_ids.csv
+  outputs/merged_uid/sources_uid.csv.gz
+  data/galah_validation/galah_dr4_sample.csv.gz
+  outputs/labels/spectrum_labels_usable.csv
+  outputs/dataset/{train,val}_y.csv
 Output:
-  galah_validation/matched_uid_3arcsec_D9L2.csv.gz
+  outputs/evaluation/matched_uid_3arcsec.csv.gz
 """
-import os
-from pathlib import Path
-import numpy as np, pandas as pd
-from scipy.spatial import cKDTree
-from sklearn.metrics import precision_score, recall_score, f1_score
+from __future__ import annotations
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy.spatial import cKDTree
+
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import (  # noqa: E402
+    DATASET_DIR,
+    EVALUATION_DIR,
+    GALAH_VALIDATION_DIR,
+    LABELS_DIR,
+    MERGED_UID_DIR,
 )
-OUT = LGADNET_ROOT / "galah_validation"
+from utils import aoki_logl_threshold  # noqa: E402
+
 RADIUS = 3.0
 
 
@@ -39,34 +49,27 @@ def uv(ra, dec):
 
 
 def crit(lg, te, cfe, feh):
-    ll = (
-        np.log10(0.8)
-        + np.log10(10**4.4377 / 10**np.asarray(lg, float))
-        + 4 * np.log10(np.clip(np.asarray(te, float), 100, None) / 5772.0)
-    )
-    thr = np.where(ll <= 2.3, 0.7, 3.0 - ll)
+    _, thr = aoki_logl_threshold(lg, te, clip_teff_min=100.0)
     mp = np.asarray(feh, float) < -1.0
     return mp, mp & (np.asarray(cfe, float) >= thr)
 
 
 def main():
     # uid exclusions same as old matching
-    lab = pd.read_csv(LGADNET_ROOT / "labels/spectrum_labels_usable.csv",
+    lab = pd.read_csv(LABELS_DIR / "spectrum_labels_usable.csv",
                       usecols=["obsid", "uid"])
-    tr = pd.read_csv(LGADNET_ROOT / "ds/ds_v2/new_dataset_train_ids.csv",
-                     usecols=["obsid"])
-    va = pd.read_csv(LGADNET_ROOT / "ds/ds_v2/new_dataset_val_ids.csv",
-                     usecols=["obsid"])
+    tr = pd.read_csv(DATASET_DIR / "train_y.csv", usecols=["obsid"])
+    va = pd.read_csv(DATASET_DIR / "val_y.csv", usecols=["obsid"])
     want = set(pd.concat([tr, va]).obsid.astype(np.int64))
     excl = set(lab.loc[lab.obsid.isin(want), "uid"].astype(str))
     print("excluded uid", len(excl), flush=True)
 
-    src = pd.read_csv(SEARCH_ROOT / "merged_uid/sources_uid.csv.gz")
+    src = pd.read_csv(MERGED_UID_DIR / "sources_uid.csv.gz")
     print("sources", len(src), flush=True)
     src = src[~src.uid.astype(str).isin(excl)].reset_index(drop=True)
     print("after excl", len(src), flush=True)
 
-    gal = pd.read_csv(OUT / "galah_dr4_sample.csv.gz")
+    gal = pd.read_csv(GALAH_VALIDATION_DIR / "galah_dr4_sample.csv.gz")
     print("GALAH", len(gal), flush=True)
     tree = cKDTree(uv(gal.ra.values, gal.dec.values))
     chord = 2 * np.sin(np.deg2rad(RADIUS / 3600) / 2)
@@ -110,7 +113,8 @@ def main():
         "sep_arcsec": sep,
         "n_in_radius": n_in[gidx],
     })
-    out = OUT / "matched_uid_3arcsec_D9L2.csv.gz"
+    out = EVALUATION_DIR / "matched_uid_3arcsec.csv.gz"
+    out.parent.mkdir(parents=True, exist_ok=True)
     M.to_csv(out, index=False, compression="gzip")
     print("saved", out, len(M), flush=True)
 

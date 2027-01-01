@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Rebuild Figure 2: representative preprocessed spectra of the three classes.
+"""Representative spectra of the three classes.
 
-Uses the current D9_L2 training input array, which is already preprocessed:
+Uses the preprocessed training input array:
   1. rest-frame wavelength using redshift z
   2. 3900-8800 A, cubic interpolation onto the 4901-point 1 A grid
   3. whole-spectrum RMS normalization: f / sqrt(mean(f^2))
@@ -11,16 +11,16 @@ The spectrum of each class is the one whose [C/Fe] is closest to the class
 median, following the original figure selection rule.
 
 Input:
-  --label-csv  D9_L2 training label table
-  --x-npy      D9_L2 training preprocessed spectrum array
-Output: representative_spectra_v2.{pdf,png} + stats json
+  --label-csv  training label table
+  --x-npy      preprocessed training spectrum array
+Output: representative_spectra.{pdf,png} + stats json
 """
 
 from __future__ import annotations
-import os
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -29,16 +29,15 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
-DEFAULT_LABEL_CSV = SEARCH_ROOT / "dataset/ds_D9_L2/new_dataset_train_y.csv"
-DEFAULT_X_NPY = SEARCH_ROOT / "dataset/ds_D9_L2/new_dataset_train_x.npy"
-DEFAULT_OUTDIR = Path(os.environ.get(
-    "LGADNET_FIGURE_DIR", SEARCH_ROOT / "figures",
-))
-STATS_DIR = SEARCH_ROOT / "figures/stats"
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import DATASET_DIR, FIGURES_DIR  # noqa: E402
+
+DEFAULT_LABEL_CSV = DATASET_DIR / "train_y.csv"
+DEFAULT_X_NPY = DATASET_DIR / "train_x.npy"
+DEFAULT_OUTDIR = FIGURES_DIR
+STATS_DIR = FIGURES_DIR / "stats"
 
 CLASSES = ["CEMP", "MP", "Other"]
 CLASS_DISPLAY = {"CEMP": "CEMP", "MP": "MP-no-CEMP", "Other": "Other"}
@@ -104,7 +103,7 @@ def main() -> int:
     for cls, row in picked.items():
         y = np.asarray(x[int(row.name)], dtype=np.float64)
         if not np.isfinite(y).all():
-            raise SystemExit(f"non-finite preprocessed spectrum for {cls} row {row.name}")
+            raise SystemExit(f"non-finite spectrum for {cls} row {row.name}")
         curves[cls] = y
 
     plt.rcParams.update({"font.family": "serif",
@@ -141,14 +140,14 @@ def main() -> int:
     axes[-1].set_xlim(WAVELENGTH_SCOPE[0], args.wmax)
     fig.tight_layout()
 
-    out_pdf = args.outdir / "representative_spectra_v2.pdf"
-    out_png = args.outdir / "representative_spectra_v2.png"
+    out_pdf = args.outdir / "representative_spectra.pdf"
+    out_png = args.outdir / "representative_spectra.png"
     fig.savefig(out_pdf, dpi=300, bbox_inches="tight")
     fig.savefig(out_png, dpi=300, bbox_inches="tight")
     plt.close(fig)
 
     stats = {
-        "normalization": "D9_L2: rest-frame wavelength, 3900-8800 A at 1 A, whole-spectrum RMS normalization",
+        "normalization": "rest-frame wavelength, 3900-8800 A at 1 A, whole-spectrum RMS normalization",
         "preprocessing": "x_i / sqrt(mean(x^2))",
         "wavelength_scope": list(WAVELENGTH_SCOPE),
         "n_points": int(TARGET_WAVELENGTHS.size),
@@ -172,7 +171,7 @@ def main() -> int:
         },
     }
     STATS_DIR.mkdir(parents=True, exist_ok=True)
-    with open(STATS_DIR / "representative_spectra_v2_stats.json", "w") as fh:
+    with open(STATS_DIR / "representative_spectra_stats.json", "w") as fh:
         json.dump(stats, fh, ensure_ascii=False, indent=2)
 
     for cls in CLASSES:

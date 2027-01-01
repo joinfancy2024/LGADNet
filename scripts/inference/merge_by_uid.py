@@ -1,31 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Deduplicate new D9_L2 DR12 predictions by LAMOST uid (paper caliber).
+"""Deduplicate merged DR12 predictions by LAMOST uid.
 
-Reuses the shared S/N^2 weighted merge implementation in
-scripts/utils.py.  obsid -> uid mapping is read through the
-search_A_D9L2 shortcut to catalog_clean/merged_uid/epochs_uid.csv.gz.
+Reads the merged prediction table and the LAMOST spectral CSV (obsid, uid),
+then aggregates repeated observations with the shared S/N^2 weighting in
+scripts/utils.py.
 """
 from __future__ import annotations
-import os
 
-import importlib.util
 import sys
 import time
 from pathlib import Path
 
 import pandas as pd
 
-LGADNET_ROOT = Path(os.environ.get("LGADNET_ROOT", "/path/to/lgadnet_data"))
-SEARCH_ROOT = Path(
-    os.environ.get("LGADNET_SEARCH_ROOT", LGADNET_ROOT / "search_A_D9L2")
-)
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SCRIPTS_ROOT))
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from config import CSV_DIR, MERGED_DIR, MERGED_UID_DIR  # noqa: E402
 from utils import PARAMS, merge_by_uid  # noqa: E402
-SRC = SEARCH_ROOT / "merged/A_D9L2_dr12_predictions.csv.gz"
-MAP = SEARCH_ROOT / "merged_uid/epochs_uid_source.csv.gz"
-OUT = SEARCH_ROOT / "merged_uid"
+
+SRC = MERGED_DIR / "dr12_predictions.csv.gz"
+MAP = CSV_DIR / "lamost_dr12_snr5.csv"
+OUT = MERGED_UID_DIR
 
 
 def main() -> None:
@@ -33,9 +30,12 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     src_out = OUT / "sources_uid.csv.gz"
     ep_out = OUT / "epochs_uid.csv.gz"
-    summary = OUT / "dedup_summary.txt"
     if src_out.exists() or ep_out.exists():
         raise SystemExit("output already exists; refusing to overwrite")
+    if not SRC.is_file():
+        raise SystemExit(f"merged predictions not found: {SRC}")
+    if not MAP.is_file():
+        raise SystemExit(f"LAMOST CSV not found: {MAP}")
 
     cols = ["desig", "obsid", "ra", "dec", "snrg", "class"] + PARAMS
     dtypes = {
@@ -55,6 +55,13 @@ def main() -> None:
         usecols=["obsid", "uid"],
         dtype={"obsid": "int64", "uid": "string"},
     )
+    mp = mp.dropna(subset=["obsid", "uid"])
+    n_uid = mp.groupby("obsid")["uid"].nunique()
+    conflict = n_uid[n_uid > 1]
+    if len(conflict):
+        raise SystemExit(
+            f"{len(conflict)} obsids map to multiple uids; refusing to merge"
+        )
     mp = mp.drop_duplicates("obsid")
     print(f"mapping rows={len(mp):,} unique uid={mp['uid'].nunique():,}", flush=True)
 
@@ -87,7 +94,6 @@ def main() -> None:
         f"cemp_and_feh_lt_minus3_sources: {int(((src['is_cemp']) & (src['FE_H'] < -3.0)).sum())}",
         f"elapsed_seconds: {time.time()-t0:.1f}",
     ]
-    summary.write_text("\n".join(lines) + "\n")
     print("\n".join(lines), flush=True)
 
 
